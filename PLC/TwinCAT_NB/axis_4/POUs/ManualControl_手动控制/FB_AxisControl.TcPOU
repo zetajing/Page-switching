@@ -10,11 +10,13 @@ VAR_INPUT
     xNegativeLimit : BOOL; // 负向硬限位，TRUE 表示触发。
     xHomeSensor : BOOL; // 实际原点开关，作为标准回原校准凸轮信号。
     xGroupBusy : BOOL; // 轨迹占用时禁止手动点动、回原和复位抢占。
-    Config : ST_AxisConfig; // 本轴行程及动态参数，单位跟随 NC。
 END_VAR
 VAR_IN_OUT
     Axis : AXIS_REF; // 对应 NC 轴引用，直接操作原轴接口。
     Data : ST_AxisAds; // 内部轴命令及反馈；命令由命令门转交，本块读取命令并更新实际反馈。
+END_VAR
+VAR_IN_OUT CONSTANT
+    Config : ST_AxisConfig; // 只读引用 MAIN 传入的本轴配置，单位跟随 NC。
 END_VAR
 VAR
     fbPower : MC_Power; // 轴软件使能实例；Status 才是实际使能反馈，Data.xStart 仅为请求。
@@ -38,7 +40,7 @@ END_VAR]]></Declaration>
 // 1. 回原/复位取上升沿；输入保持 TRUE 不会每扫描重复发起。
 rtHome(CLK := Data.gohome);
 rtReset(CLK := Data.reset);
-// Config 由 MAIN 传入 GVL_motion.aConfig；本块只读取，不覆盖输入参数。
+// 从本轴 GVL_motion.aConfig 直接校验，在线查参数时看这一份全局配置。
 // 2. 分开校验位置和运动参数；未配置时可以基础使能，但不允许发起运动。
 xPositionValid := F_AxisPositionValid(Config);
 xConfigValid := F_AxisConfigValid(Config);

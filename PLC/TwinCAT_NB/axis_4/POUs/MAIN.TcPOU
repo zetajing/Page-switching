@@ -78,7 +78,8 @@ FOR i := 1 TO 4 DO
         OR (ABS(GVL_sy.axis[i].NcToPlc.ActVelo) > 0.000001);
     GVL_control.xFeedbackInvalid := GVL_control.xFeedbackInvalid OR GVL_sy.axis[i].Status.IoDataInvalid;
 END_FOR
-fbAuthority(xMotionBusy := xControlBusy, xFeedbackInvalid := GVL_control.xFeedbackInvalid);
+// 仲裁块直接读取刚汇总的 GVL_control.xFeedbackInvalid。
+fbAuthority(xMotionBusy := xControlBusy);
 ]]></ST>
       </Implementation>
     </Action>

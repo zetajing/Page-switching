@@ -4,7 +4,6 @@
     <Declaration><![CDATA[FUNCTION_BLOCK FB_ControlAuthority
 VAR_INPUT
     xMotionBusy : BOOL; // 含实际运动、轨迹占用、轴块 Busy，不仅看造波运行位。
-    xFeedbackInvalid : BOOL; // I/O 故障只在轴仍使能时阻止交接，未使能时可申请和释放。
 END_VAR
 VAR
     nOwner : UINT; // 私有持有者，启动 0；GVL_control.nOwner 只是只读发布副本。
@@ -31,8 +30,8 @@ END_FOR
 // 纯软件申请：三站均可申请，由在线状态、运行锁和站号优先级决定结果。
 
 // 一份联锁：有运动占用，或 I/O 故障且轴仍使能时，禁止交接。
-// I/O 故障本身不锁控制权；基础轴块仍独立禁止故障下的新使能和运动。
-xLocked := xMotionBusy OR (xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
+// 使用 MAIN 本扫描汇总的 I/O 状态，只有故障且轴仍使能才锁住交接。
+xLocked := xMotionBusy OR (GVL_control.xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
     OR GVL_axis.Axis2.xEnabled OR GVL_axis.Axis3.xEnabled OR GVL_axis.Axis4.xEnabled));
 IF nOwner <> 0 THEN
     IF NOT GVL_control.aStation[nOwner].xOnline THEN xOwnerLost := TRUE; END_IF

@@ -24,6 +24,17 @@
 
 追一个手动动作时，顺着三个数据区看。请求在 `GVL_control.aStation[站号].aAxis[轴号]`，PLC 内部的轴命令和执行结果在 `GVL_axis.Axis1..Axis4`，上位机读取的状态在 `GVL_HMI.stMonitor`。例如使能请求经命令门到 `xStart`，实际使能结果取 `MC_Power.Status`，通过 `xEnabled` 发布。
 
+查参数时直接打开 `GVL_motion.aConfig[轴号]`。手动轴块和参数校验函数按只读引用使用这份配置。现有轨迹块在启动时锁存参数，便于让一次运行和停车使用同一套数值。
+
+遇到手动请求没有执行，可以按下表从上到下观察。以轴 1 为例。
+
+| 想确认什么 | 在线观察位置 |
+| --- | --- |
+| 当前哪个站有权发命令，是否出现 NC I/O 无效 | `GVL_control.nOwner`、`GVL_control.xCanCommand`、`GVL_control.xFeedbackInvalid` |
+| 授权站的使能请求是否已转交 | 先看本站邮箱的 `aAxis[1].xStart`，再看 `GVL_axis.Axis1.xStart` |
+| 单轴块是否请求停车或禁止手动动作 | `MAIN.fbAxis1.xStopRequest`、`MAIN.fbAxis1.xManual` |
+| 轴实际是否使能 | `GVL_axis.Axis1.xEnabled`，上位机读 `GVL_HMI.stMonitor.Axis1.xEnabled` |
+
 收段、拼表与轨迹执行仍在 `FB_FourAxisTrajectory` 内。整表数值预检已迁移到上位机 `WavePointValidator.Validate`；PLC 状态 10 仅检查配置和轴就绪，`F_TrajectoryPoint` 用于运行送点。
 
 ## 上位机功能入口与读写方向

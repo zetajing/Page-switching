@@ -35,13 +35,13 @@ class AuthorityFixture:
         self.stations = {i: NS(udiHeartbeat=0, udiRequestSequence=0, udiAckSequence=0,
                                nAction=0, nResult=0, xOnline=False, xGranted=False,
                                xWaveSession=False, aAxis=empty_commands()) for i in range(1, 4)}
-        self.control = NS(aStation=self.stations)
+        self.control = NS(aStation=self.stations, xFeedbackInvalid=invalid)
         self.axis = NS(**{f'Axis{i}': NS(xEnabled=False) for i in range(1, 5)})
         self.motion = NS(nCommandStation=0, xStart=False, xUpload=False, xAssemble=False,
                          xClear=False, xReset=False, xStop=False)
         self.values = dict(nOwner=0, nOldOwner=0, xOwnerLost=False, xResetCommands=False,
                            xLocked=False, xMotionBusy=False,
-                           xFeedbackInvalid=invalid, axSeenHeartbeat={i: False for i in range(1, 4)},
+                           axSeenHeartbeat={i: False for i in range(1, 4)},
                            aLastHeartbeat={i: 0 for i in range(1, 4)},
                            aTimeout={i: ScanTimer() for i in range(1, 4)}, aEmpty=empty_commands(),
                            GVL_control=self.control, GVL_axis=self.axis, GVL_motion=self.motion,
