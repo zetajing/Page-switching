@@ -23,7 +23,7 @@ class DatabaseChecks(unittest.TestCase):
                 '<OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms>'
                 '<ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>'
                 '</PropertyGroup><ItemGroup>' + links + references +
-                f'<EmbeddedResource Include="{escape(str(ROOT / "appsettings.defaults.json"))}" LogicalName="Page_switching.appsettings.defaults.json" />'
+                f'<None Include="{escape(str(ROOT / "appsettings.json"))}" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />'
                 '<PackageReference Include="System.Data.SqlClient" Version="4.8.6" /></ItemGroup></Project>', encoding='utf-8')
             (folder / 'Program.cs').write_text((ROOT / 'tests/database_checks.cs.txt').read_text(encoding='utf-8'), encoding='utf-8')
             result = subprocess.run(['dotnet', 'run', '--project', str(folder / 'Probe.csproj'), '-c', 'Release', '-v', 'quiet', '--', str(folder)],

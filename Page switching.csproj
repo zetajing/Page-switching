@@ -194,8 +194,6 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <!-- 内置默认值只用于首次启动，重新构建或发布不覆盖现场的 appsettings.json。 -->
-    <EmbeddedResource Include="appsettings.defaults.json" LogicalName="Page_switching.appsettings.defaults.json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -205,6 +203,17 @@
       <Private>true</Private>
     </Reference>
   </ItemGroup>
+
+  <!-- 首次构建或发布时把 JSON 放在 EXE 旁边，后续保留用户已保存的配置。 -->
+  <Target Name="CopyAppSettingsToOutput" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(DesignTimeBuild)' != 'true' and !Exists('$(TargetDir)appsettings.json')">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/appsettings.json" DestinationFiles="$(TargetDir)appsettings.json" />
+  </Target>
+
+  <Target Name="CopyAppSettingsToPublish" AfterTargets="Publish"
+          Condition="!Exists('$(PublishDir)appsettings.json')">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/appsettings.json" DestinationFiles="$(PublishDir)appsettings.json" />
+  </Target>
 
   <!-- 在构建和设计时的引用解析前检查 DLL；缺文件不阻断 NuGet 还原。 -->
   <Target Name="ValidateInduLinkLibraries" BeforeTargets="ResolveAssemblyReferences">

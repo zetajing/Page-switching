@@ -1,16 +1,12 @@
 using System.Collections.Specialized;
-using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Xml.Linq;
 
 namespace Page_switching;
 
 internal static class AppSettings
 {
-    private const string DefaultsResource = "Page_switching.appsettings.defaults.json";
-    private const string LegacyPlcNetIdKey = "AdsTcpRouterRemoteNetId";
     private static readonly object Sync = new();
     private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
     private static readonly JsonSerializerOptions WriteOptions = new(JsonSerializerOptions.Default)
@@ -22,30 +18,11 @@ internal static class AppSettings
 
     internal static string FilePath => ProgramDataPaths.InProgramDirectory("appsettings.json");
 
-    // 首次启动才生成配置。升级时保留同目录的旧参数，已有 JSON 直接读取。
+    // 启动时检查 EXE 同目录的配置，读取成功后再启动 ADS。
     internal static void Initialize()
     {
         lock (Sync)
-        {
-            if (File.Exists(FilePath))
-            {
-                _settings = ReadFile();
-                return;
-            }
-
-            var settings = ReadDefaults();
-            ImportLegacySettings(settings);
-            try
-            {
-                WriteFile(settings, overwrite: false);
-                _settings = settings;
-            }
-            catch (IOException) when (File.Exists(FilePath))
-            {
-                // 另一个实例已生成文件时，读取已经保存的配置。
-                _settings = ReadFile();
-            }
-        }
+            _settings = ReadFile();
     }
 
     internal static string? Read(string key)
@@ -71,68 +48,30 @@ internal static class AppSettings
     {
         lock (Sync)
         {
-            var settings = File.Exists(FilePath) ? ReadFile() : Current.DeepClone().AsObject();
+            var settings = ReadFile();
             foreach (var (key, value) in values)
                 settings[key] = JsonSerializer.SerializeToNode(value);
-            WriteFile(settings, overwrite: true);
+            WriteFile(settings);
             _settings = settings;
             return FilePath;
         }
     }
 
-    // Designer 和离线检查可读取配置，无需生成文件。
+    // Designer 可以在没有运行配置时预览页面。正式启动由 Initialize 检查文件。
     private static JsonObject Current =>
-        _settings ??= File.Exists(FilePath) ? ReadFile() : ReadDefaults();
+        _settings ??= File.Exists(FilePath) ? ReadFile() : new JsonObject(NodeOptions);
 
     private static JsonObject ReadFile() => JsonNode.Parse(File.ReadAllText(FilePath), NodeOptions) as JsonObject
         ?? throw new InvalidDataException("appsettings.json 的根节点必须是 JSON 对象。");
 
-    private static JsonObject ReadDefaults()
-    {
-        using var stream = typeof(AppSettings).Assembly.GetManifestResourceStream(DefaultsResource)
-            ?? throw new InvalidOperationException("缺少内置的 appsettings.defaults.json。");
-        return JsonNode.Parse(stream, NodeOptions)!.AsObject();
-    }
-
-    private static void ImportLegacySettings(JsonObject settings)
-    {
-        var legacyPath = ProgramDataPaths.InProgramDirectory("Page switching.dll.config");
-        if (!File.Exists(legacyPath)) return;
-
-        var old = new NameValueCollection();
-        foreach (var entry in XDocument.Load(legacyPath).Root?.Element("appSettings")?.Elements("add")
-                     ?? Enumerable.Empty<XElement>())
-        {
-            if ((string?)entry.Attribute("key") is { } key && (string?)entry.Attribute("value") is { } value)
-                old[key] = value;
-        }
-
-        // 旧 Router 目标只在旧文件没有填写共用目标时使用。
-        old["AdsAmsNetId"] ??= old[LegacyPlcNetIdKey];
-        old.Remove(LegacyPlcNetIdKey);
-        foreach (string? key in old.AllKeys)
-        {
-            if (key is null || old[key] is not { } value) continue;
-            var defaultValue = settings[key] as JsonValue;
-            if (defaultValue?.TryGetValue<bool>(out _) == true && bool.TryParse(value, out var flag))
-                settings[key] = flag;
-            else if (defaultValue?.TryGetValue<double>(out _) == true &&
-                     double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
-                     double.IsFinite(number))
-                settings[key] = number;
-            else
-                settings[key] = value;
-        }
-    }
-
     // 先写同目录临时文件，再替换正式文件，防止中途写入失败破坏原配置。
-    private static void WriteFile(JsonObject settings, bool overwrite)
+    private static void WriteFile(JsonObject settings)
     {
         var temporaryPath = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporaryPath, settings.ToJsonString(WriteOptions) + Environment.NewLine);
-            File.Move(temporaryPath, FilePath, overwrite);
+            File.Move(temporaryPath, FilePath, overwrite: true);
         }
         finally
         {

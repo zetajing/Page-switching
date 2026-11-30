@@ -10,7 +10,7 @@ namespace Page_switching
         static void Main()
         {
             ApplicationConfiguration.Initialize();
-            // 配置损坏时先提示实际路径，避免按默认参数连接设备。
+            // 配置缺失或损坏时先提示实际路径，避免按默认参数连接设备。
             try
             {
                 AppSettings.Initialize();

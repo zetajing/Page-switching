@@ -17,11 +17,11 @@
 
 AMS Net ID 的前四段可以与当前 IP 不同。`851` 是 PLC Runtime 的 ADS 端口；`48898` 通常是 Router 的 TCP 端口；`127.0.0.1` 是本机回环地址。
 
-程序读取并保存可执行文件同目录的 `appsettings.json`。启动日志中的“ADS 配置文件”给出完整路径。系统配置页保存 ADS 设置后，重启上位机应用。项目中的 `appsettings.defaults.json` 随程序内置，首次启动时用于生成运行配置。升级时若运行目录只有旧的 `Page switching.dll.config`，首次启动会将其中的设置转入 JSON，并保留旧文件。
+程序读取并保存可执行文件同目录的 `appsettings.json`。启动日志中的“ADS 配置文件”给出完整路径。系统配置页保存 ADS 设置后，重启上位机应用。构建和发布会把项目根目录的 `appsettings.json` 复制到输出目录，输出目录已有配置时会保留它。现场参数请以可执行文件旁的 JSON 为准。
 
 “系统配置”中的“保存 ADS 配置”写入实际运行配置，**重启程序后生效**；通信服务使用本次启动取得的配置快照。发布更新时保留各电脑自己的配置文件，运行目录需要有写入权限。
 
-旧配置只有 `AdsTcpRouterRemoteNetId`、没有 `AdsAmsNetId` 时，程序沿用旧目标；两项都有时以 `AdsAmsNetId` 为准。保存时合并旧项，后续只维护 `AdsAmsNetId`。
+系统 Router 和独立 Router 都使用 `AdsAmsNetId` 作为 PLC 的目标 AMS Net ID。
 
 ## 2. 选择 Router 模式并填写参数
 

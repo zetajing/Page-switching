@@ -5,36 +5,41 @@ using Page_switching;
 
 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
 string path = AppSettings.FilePath;
-string legacyPath = Path.Combine(AppContext.BaseDirectory, "Page switching.dll.config");
-Check(!File.Exists(path), "测试使用临时运行目录");
+Check(path == Path.Combine(AppContext.BaseDirectory, "appsettings.json") && File.Exists(path), "程序目录直接带有 JSON");
 AppSettings.Initialize();
-Check(path == Path.Combine(AppContext.BaseDirectory, "appsettings.json") && File.Exists(path), "首次生成 JSON");
-Check(AppSettings.Read("AdsPort") == "851" && AppSettings.Read("ControlStationIdentity") == "", "读取内置默认值");
+Check(AppSettings.Read("AdsPort") == "851" && AppSettings.Read("ControlStationIdentity") == "", "读取随程序提供的默认值");
 
+string original = File.ReadAllText(path);
 File.Delete(path);
-const string legacyXml = """
-    <configuration><appSettings>
-      <add key="AdsTcpRouterRemoteNetId" value="192.168.2.5.1.1" />
-      <add key="AdsPort" value="852" />
-      <add key="AxisMinimum" value="-18.75" />
-      <add key="DatabaseEnabled" value="True" />
-      <add key="ControlStationIdentity" value="TowingLocal" />
-      <add key="WaveProgramDirectory" value="C:\波形程序" />
-    </appSettings></configuration>
-    """;
-File.WriteAllText(legacyPath, legacyXml);
+bool missing = false;
+try
+{
+    AppSettings.Initialize();
+}
+catch (FileNotFoundException)
+{
+    missing = true;
+}
+Check(missing && !File.Exists(path), "配置缺失时报告错误");
+
+var edited = JsonNode.Parse(original)!.AsObject();
+edited["AdsAmsNetId"] = "192.168.2.5.1.1";
+edited["AdsPort"] = 852;
+edited["AxisMinimum"] = -18.75;
+edited["DatabaseEnabled"] = true;
+edited["ControlStationIdentity"] = "TowingLocal";
+edited["WaveProgramDirectory"] = @"C:\波形程序";
+File.WriteAllText(path, edited.ToJsonString());
 AppSettings.Initialize();
 var startupAds = AppSettings.GetSettings();
-Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1", "导入旧 Router PLC 目标");
-Check(startupAds["AdsTcpRouterRemoteNetId"] is null, "旧别名不写入新配置");
-Check(startupAds["ControlStationIdentity"] == "TowingLocal", "保留现场站点身份");
-Check(startupAds["AdsMonitorSnapshot"] == "GVL_HMI.stMonitor", "旧文件未填写的值来自默认配置");
+Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1" && startupAds["AdsPort"] == "852", "直接读取 JSON 中的 PLC 目标");
+Check(startupAds["ControlStationIdentity"] == "TowingLocal" && startupAds["AdsMonitorSnapshot"] == "GVL_HMI.stMonitor",
+    "从同一文件读取站点身份和监控地址");
 Check(AppSettings.Read("AxisMinimum") == "-18.75", "位置刻度保留小数和固定数字格式");
 Check(AppSettings.Read("WaveProgramDirectory") == @"C:\波形程序", "保留中文路径");
-var imported = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-Check(imported["AdsPort"]!.GetValue<int>() == 852 && imported["DatabaseEnabled"]!.GetValue<bool>(), "转换为 JSON 数字和布尔值");
-imported["OperationLogDirectory"] = "现场日志";
-File.WriteAllText(path, imported.ToJsonString());
+Check(bool.Parse(AppSettings.Read("DatabaseEnabled")!), "读取 JSON 布尔值");
+edited["OperationLogDirectory"] = "现场日志";
+File.WriteAllText(path, edited.ToJsonString());
 
 AppSettings.Save(("AdsAmsNetId", "192.168.2.8.1.1"), ("AdsTcpRouterEnabled", true));
 AppSettings.Save(("WaveHeightMeterPort", 503), ("DatabaseEnabled", false), ("WaveGeneratorMode", "WaveMaker"));
@@ -47,8 +52,7 @@ Check(saved["OperationLogDirectory"]!.GetValue<string>() == "现场日志", "页
 Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1", "保存不改变当前 ADS 启动快照");
 Check(AppSettings.Read("WaveGeneratorMode") == "WaveMaker", "程序内立即读到保存后的值");
 AppSettings.Initialize();
-Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "重启从 JSON 读取，旧文件不覆盖新值");
-Check(File.ReadAllText(legacyPath) == legacyXml, "旧配置内容保留");
+Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "重启从 JSON 读取最新保存的值");
 
 const string brokenJson = "{\"AdsPort\":";
 File.WriteAllText(path, brokenJson);
