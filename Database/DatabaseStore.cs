@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Data;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -13,8 +12,8 @@ internal static class DatabaseStore
 {
     internal static readonly string[] Names = { "操作日志", "造波文件", "目标点位", "造波运行", "轴实际反馈", "传感器任务", "传感器数据", "超限报告" };
     private static readonly string[] Tables = { "WaveOperationHistory", "WaveFileHistory", "WavePointBlocks", "WaveRunHistory", "WaveAxisHistory", "WaveSensorSessionHistory", "WaveSensorHistory", "WaveMonitorReports" };
-    internal static bool Enabled => bool.TryParse(ConfigurationManager.AppSettings["DatabaseEnabled"], out bool enabled) && enabled;
-    internal static string ConnectionString => Normalize(ConfigurationManager.AppSettings["DatabaseConnectionString"] ?? "");
+    internal static bool Enabled => bool.TryParse(AppSettings.Read("DatabaseEnabled"), out bool enabled) && enabled;
+    internal static string ConnectionString => Normalize(AppSettings.Read("DatabaseConnectionString") ?? "");
     internal static string Normalize(string text)
     {
         // JDBC URL 不能交给 .NET 驱动解析；提示可直接填写的格式，不回显账号密码。

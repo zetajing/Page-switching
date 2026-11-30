@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
-SWITCH = next(p for p in ROOT.parents if (p / "App.config").is_file())
+SWITCH = next(p for p in ROOT.parents if (p / "appsettings.defaults.json").is_file())
 class WaveServiceChecks(unittest.TestCase):
     def test_real_service_with_fake_ads(self):
         sources = ["Axis/AxisService.cs", "Axis/ManualControl/AxisService.Manual.cs",

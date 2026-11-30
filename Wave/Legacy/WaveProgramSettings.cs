@@ -1,4 +1,3 @@
-using System.Configuration;
 
 namespace Page_switching;
 
@@ -11,7 +10,7 @@ internal static class WaveProgramSettings
     {
         get
         {
-            var configured = ConfigurationManager.AppSettings["WaveProgramDirectory"]?.Trim();
+            var configured = AppSettings.Read("WaveProgramDirectory")?.Trim();
             if (!string.IsNullOrEmpty(configured)) return configured;
             var source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 "宁波材料所", "上位机程序20241111_开展到210w", "MYAPP_TJU_20240609_5_中断型_1AXIS_2m",

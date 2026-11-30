@@ -528,7 +528,7 @@ namespace Page_switching
         public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Entries = new();
         public static void Record(string category, string message) => Entries.Enqueue(category + ":" + message);
     }
-    internal static class AdsConnectionSettings { public static NameValueCollection GetSettings() => new(); }
+    internal static class AppSettings { public static NameValueCollection GetSettings() => new(); }
     internal static class ControlStationIdentity
     {
         public static string? Parse(string? value) => value;

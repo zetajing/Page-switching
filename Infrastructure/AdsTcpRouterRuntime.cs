@@ -78,7 +78,7 @@ internal sealed class AdsTcpRouterRuntime : IAsyncDisposable
 
     private void LogConfiguration()
     {
-        _log("ADS 配置文件：" + AdsConnectionSettings.FilePath);
+        _log("ADS 配置文件：" + AppSettings.FilePath);
         var adsVersion = FileVersionInfo.GetVersionInfo(typeof(TwinCAT.Ads.AdsClient).Assembly.Location).FileVersion;
         var routerVersion = FileVersionInfo.GetVersionInfo(typeof(TwinCAT.Ads.TcpRouter.AmsTcpIpRouter).Assembly.Location).FileVersion;
         _log($"ADS SDK={adsVersion}，Router SDK={routerVersion}");

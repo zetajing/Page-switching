@@ -10,6 +10,17 @@ namespace Page_switching
         static void Main()
         {
             ApplicationConfiguration.Initialize();
+            // 配置损坏时先提示实际路径，避免按默认参数连接设备。
+            try
+            {
+                AppSettings.Initialize();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"{AppSettings.FilePath}\n\n{ex.Message}", "读取软件配置失败",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             // 页面使用统一浅色调，弹出菜单和日期选择器也采用同一主题。
             AntdUI.Config.Mode = AntdUI.TMode.Light;
             LoginUser user;

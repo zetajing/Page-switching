@@ -59,7 +59,7 @@ namespace Page_switching
             }
 
             // 本次启动只读取一次 ADS 配置；保存的新参数在下次启动才应用。
-            var settings = AdsConnectionSettings.GetSettings();
+            var settings = AppSettings.GetSettings();
             var axisOptions = AxisServiceOptions.FromConfiguration(settings);
             // 本地归档先启用，后台才补传；Designer 不启动文件归档或数据库任务。
             if (_recordOperations) DatabaseArchive.Start(user?.UserName ?? "未登录", axisOptions.ControlStationCode);

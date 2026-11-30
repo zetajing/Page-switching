@@ -35,7 +35,7 @@
 
 `AxisService.Authority.cs` 每轮等待 250 ms，再获取 `_operationGate`，随后写站点心跳并读控制权反馈。手动读写、运行诊断及现有点位通讯也使用该锁。
 
-当前 `AxisServiceOptions` 的默认操作超时和工作区 `App.config` 均为 5000 ms；仓库 PLC 的 `FB_ControlAuthority` 以 3 秒不变判断站点失联，现有 `FB_FourAxisTrajectory` 使用 1 秒运行心跳阈值。一个在锁内等待至超时的普通请求就可能跨过这些期限，“每 250 ms 执行循环”不保证心跳每 250 ms 送达。
+当前 `AxisServiceOptions` 的默认操作超时和源码默认配置 `appsettings.defaults.json` 均为 5000 ms；仓库 PLC 的 `FB_ControlAuthority` 以 3 秒不变判断站点失联，现有 `FB_FourAxisTrajectory` 使用 1 秒运行心跳阈值。一个在锁内等待至超时的普通请求就可能跨过这些期限，“每 250 ms 执行循环”不保证心跳每 250 ms 送达。
 
 这说明超时预算、请求耗时和心跳调度之间存在冲突，不证明现场已经因此停机。本次保持现有串行写入和 PLC 阈值；后续需测量最大请求耗时，明确心跳与读写的调度预算，不能仅延长 PLC 心跳超时来掩盖问题。
 
@@ -53,7 +53,7 @@
 - 手动命令、控制权维护和点位通讯共用串行锁；控制权请求先写动作，再写序号。连接成功不等于取得控制权。
 - 随附库对写入超时/取消有结果不确定异常，应用没有为失败运动命令增加自动重试。
 
-配置页仍允许独立 Router 本机 Net ID 与 PLC 目标填写相同值，缺少冲突的提前提示；各站身份及 Net ID 唯一性仍需按部署配置核对。工作区 `App.config` 关闭独立 Router，因此其中旧 Router 参数不参与当前系统 Router 连接；源配置也不能替代实际运行目录配置的核对。
+配置页仍允许独立 Router 本机 Net ID 与 PLC 目标填写相同值，缺少冲突的提前提示；各站身份及 Net ID 唯一性仍需按部署配置核对。源码默认配置 `appsettings.defaults.json` 关闭独立 Router，因此其中旧 Router 参数不参与当前系统 Router 连接；源配置也不能替代实际运行目录配置的核对。
 
 ## 离线验证与边界
 

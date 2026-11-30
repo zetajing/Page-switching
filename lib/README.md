@@ -39,7 +39,6 @@ DLL 引用不会继承原项目的 NuGet 依赖。本项目显式保留以下包
 | `Newtonsoft.Json` | `13.0.4` | InduLink.Runtime 依赖 |
 | `System.Security.Cryptography.ProtectedData` | `8.0.0` | InduLink.Runtime 依赖 |
 | `System.Data.SqlClient` | `4.8.6` | 原有数据库和 Storage 依赖 |
-| `System.Configuration.ConfigurationManager` | `8.0.0` | 原有应用配置依赖 |
 
 保留原有 `Microsoft.AspNetCore.App` 框架引用，用于配置和日志基础设施。
 

@@ -34,7 +34,7 @@ public sealed class AxisServiceOptions
     {
         if (settings == null)
         {
-            settings = AdsConnectionSettings.GetSettings();
+            settings = AppSettings.GetSettings();
         }
         var station = ControlStationIdentity.Parse(settings["ControlStationIdentity"]);
         ushort stationCode = ControlStationIdentity.GetPlcCode(station);

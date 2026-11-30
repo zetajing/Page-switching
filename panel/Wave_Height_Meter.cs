@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Globalization;
 using InduLink.Storage;
 using Page_switching;
@@ -201,15 +200,12 @@ namespace Page_switching.panel
                     throw new InvalidOperationException("请输入有效的 IPv4 或 IPv6 地址。");
                 }
 
-                var configuration = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None);
-                var settings = configuration.AppSettings.Settings;
-                SetSetting(settings, "WaveHeightMeterIp", ipAddress);
-                SetSetting(settings, "WaveHeightMeterPort", decimal.ToInt32(_portInput.Value).ToString(CultureInfo.InvariantCulture));
-                SetSetting(settings, "WaveHeightMeterSampleRateHz", decimal.ToInt32(_sampleRateInput.Value).ToString(CultureInfo.InvariantCulture));
-                SetSetting(settings, "WaveHeightMeterSampleCount", decimal.ToInt32(_sampleLimitInput.Value).ToString(CultureInfo.InvariantCulture));
-                configuration.Save(ConfigurationSaveMode.Modified);
-                ConfigurationManager.RefreshSection("appSettings");
-                _connectionStatusLabel.Text = "浪高仪连接参数已保存";
+                AppSettings.Save(
+                    ("WaveHeightMeterIp", ipAddress),
+                    ("WaveHeightMeterPort", decimal.ToInt32(_portInput.Value)),
+                    ("WaveHeightMeterSampleRateHz", decimal.ToInt32(_sampleRateInput.Value)),
+                    ("WaveHeightMeterSampleCount", decimal.ToInt32(_sampleLimitInput.Value)));
+                _connectionStatusLabel.Text = "浪高仪参数已保存到 appsettings.json";
                 _connectionStatusLabel.ForeColor = UiPalette.Success;
             }
             catch (Exception ex)
@@ -425,22 +421,10 @@ namespace Page_switching.panel
         }
 
         private static string ReadSetting(string key, string fallback) =>
-            ConfigurationManager.AppSettings[key]?.Trim() is { Length: > 0 } value ? value : fallback;
+            AppSettings.Read(key)?.Trim() is { Length: > 0 } value ? value : fallback;
 
         private static int ReadIntegerSetting(string key, int fallback) =>
-            int.TryParse(ConfigurationManager.AppSettings[key], NumberStyles.Integer,
+            int.TryParse(AppSettings.Read(key), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var value) ? value : fallback;
-
-        private static void SetSetting(KeyValueConfigurationCollection settings, string key, string value)
-        {
-            if (settings[key] is null)
-            {
-                settings.Add(key, value);
-            }
-            else
-            {
-                settings[key]!.Value = value;
-            }
-        }
     }
 }

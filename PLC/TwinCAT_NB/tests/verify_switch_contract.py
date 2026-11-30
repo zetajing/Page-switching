@@ -1,6 +1,7 @@
-"""核对 switch App.config 与 PLC 源码的 ADS 契约，不连接或写入实际 PLC。"""
+"""核对 switch appsettings.defaults.json 与 PLC 源码的 ADS 契约，不连接或写入实际 PLC。"""
 
 from pathlib import Path
+import json
 import os
 import re
 import unittest
@@ -10,7 +11,7 @@ from plc_source import main_source
 
 ROOT = Path(__file__).resolve().parents[1]
 # 仓库交付副本位于 switch/PLC 内；独立 PLC 工作目录则使用同级 switch 工程。
-DEFAULT_SWITCH = next((p for p in ROOT.parents if (p / "App.config").is_file()), ROOT.parents[1] / "switch")
+DEFAULT_SWITCH = next((p for p in ROOT.parents if (p / "appsettings.defaults.json").is_file()), ROOT.parents[1] / "switch")
 SWITCH = Path(os.environ.get("SWITCH_PROJECT", str(DEFAULT_SWITCH)))
 
 
@@ -26,10 +27,9 @@ def declared_fields(path):
 class SwitchContractChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not (SWITCH / "App.config").is_file():
+        if not (SWITCH / "appsettings.defaults.json").is_file():
             raise unittest.SkipTest("请通过 SWITCH_PROJECT 指定 switch 源码目录")
-        cls.settings = {n.get("key"): n.get("value") for n in
-                        ET.parse(SWITCH / "App.config").findall(".//appSettings/add")}
+        cls.settings = json.loads((SWITCH / "appsettings.defaults.json").read_text(encoding="utf-8"))
 
     def test_all_four_axis_symbols_and_types(self):
         fields = declared_fields(ROOT / "axis_4/DUTs/ST_AxisAds.TcDUT")

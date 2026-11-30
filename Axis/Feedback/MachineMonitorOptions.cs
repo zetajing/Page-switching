@@ -19,7 +19,7 @@ public sealed class MachineMonitorOptions
     public static MachineMonitorOptions FromConfiguration(AxisServiceOptions axisOptions, NameValueCollection? settings = null)
     {
         ArgumentNullException.ThrowIfNull(axisOptions);
-        settings ??= AdsConnectionSettings.GetSettings();
+        settings ??= AppSettings.GetSettings();
         var refreshTimeout = int.TryParse(settings["AdsMonitorRefreshTimeoutMs"], out var milliseconds) && milliseconds > 0
             ? milliseconds : 3000;
         return new MachineMonitorOptions

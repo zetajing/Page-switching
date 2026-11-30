@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Data.Common;
 using System.Net;
 
@@ -8,7 +7,7 @@ public partial class Config : UserControl
 {
     private readonly LoginUser? _currentUser;
     internal event EventHandler? MonitoringSettingsRequested;
-    // 初始化配置页面并加载当前 App.config 设置。
+    // 初始化配置页面并加载程序目录下的 appsettings.json。
     public Config() : this(null) { }
 
     internal Config(LoginUser? user)
@@ -70,7 +69,7 @@ public partial class Config : UserControl
         plcAdsPortLabel.Text = $"PLC ADS 端口：{ReadPort("AdsPort", 851)}";
     }
 
-    // 从 App.config 读取数据库开关、连接字符串以及 SQL Server 账号密码。
+    // 从同一份软件配置读取数据库开关、连接字符串以及 SQL Server 账号密码。
     private void LoadDatabaseSettings()
     {
         _databaseEnabledCheckBox.Checked = ReadBool("DatabaseEnabled", false);
@@ -111,7 +110,7 @@ public partial class Config : UserControl
             : UiPalette.Muted;
     }
 
-    // 验证并保存数据库配置到 App.config。
+    // 验证并保存数据库配置。
     private void SaveDatabaseButton_Click(object? sender, EventArgs e)
     {
         if (_currentUser?.IsAdministrator != true) return;
@@ -122,8 +121,8 @@ public partial class Config : UserControl
             var password = _databasePasswordTextBox.Text;
             connectionString = ValidateDatabaseSettings(connectionString, userName, password);
 
-            SaveSettings(
-                ("DatabaseEnabled", _databaseEnabledCheckBox.Checked.ToString().ToLowerInvariant()),
+            var settingsPath = AppSettings.Save(
+                ("DatabaseEnabled", _databaseEnabledCheckBox.Checked),
                 ("DatabaseProvider", "SQL Server"),
                 ("DatabaseConnectionString", connectionString),
                 ("DatabaseUserName", userName),
@@ -133,7 +132,7 @@ public partial class Config : UserControl
 
             _databaseStateLabel.ForeColor = UiPalette.Success;
             _databaseStateLabel.Text = "配置已保存，后台每5秒补传；可从数据管理进入数据库记录。";
-            ShowSaveResult("数据库配置保存成功。", UiPalette.Success);
+            ShowSaveResult("数据库配置保存成功。", UiPalette.Success, $"数据库配置已保存到 {settingsPath}。");
         }
         catch (Exception ex)
         {
@@ -212,8 +211,9 @@ public partial class Config : UserControl
         try
         {
             ValidateWaveProgramDirectory();
-            SaveSettings(("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
-            ShowSaveResult("波形程序目录已保存，供波形生成、分析和修正使用。", UiPalette.Success);
+            var settingsPath = AppSettings.Save(("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
+            ShowSaveResult("波形程序目录已保存，供波形生成、分析和修正使用。", UiPalette.Success,
+                $"波形程序目录已保存到 {settingsPath}。");
         }
         catch (Exception ex)
         {
@@ -243,9 +243,10 @@ public partial class Config : UserControl
             ValidateWaveProgramDirectory(requireGenerator: true);
             if (IsLegacyModeSelected())
             {
-                SaveSettings(("WaveGeneratorMode", nameof(WaveformGeneratorMode.LegacyExe)),
+                var settingsPath = AppSettings.Save(("WaveGeneratorMode", nameof(WaveformGeneratorMode.LegacyExe)),
                     ("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
-                ShowSaveResult("已启用旧WP-5-6.exe，输出旧格式造波板位移。", UiPalette.Success);
+                ShowSaveResult("已启用旧WP-5-6.exe，输出旧格式造波板位移。", UiPalette.Success,
+                    $"旧 WP-5-6.exe 方案已保存到 {settingsPath}。");
                 UpdateWaveGeneratorState();
                 return;
             }
@@ -261,7 +262,7 @@ public partial class Config : UserControl
 
             var mode = useWaveMaker ? nameof(WaveformGeneratorMode.WaveMaker)
                 : nameof(WaveformGeneratorMode.ExternalExe);
-            SaveSettings(
+            var savedPath = AppSettings.Save(
                 ("WaveGeneratorMode", mode),
                 ("WaveGeneratorPath", path),
                 ("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
@@ -270,7 +271,8 @@ public partial class Config : UserControl
                 ? "已启用 WaveMaker 内置算法，不需要 WFast.exe"
                 : "已保存 WFast.exe 路径，波形页面可以直接生成";
             waveGeneratorStateLabel.ForeColor = UiPalette.Success;
-            ShowSaveResult(useWaveMaker ? "WaveMaker 内置方案保存成功。" : "WFast.exe 方案保存成功。", UiPalette.Success);
+            ShowSaveResult(useWaveMaker ? "WaveMaker 内置方案保存成功。" : "WFast.exe 方案保存成功。", UiPalette.Success,
+                $"波形生成方案已保存到 {savedPath}。");
         }
         catch (Exception ex)
         {
@@ -342,13 +344,14 @@ public partial class Config : UserControl
         try
         {
             ValidateRouterInputs();
-            var path = AdsConnectionSettings.Save(
-                ("AdsTcpRouterEnabled", routerEnabledCheckBox.Checked.ToString().ToLowerInvariant()),
+            var port = decimal.ToInt32(routerTcpPortInput.Value);
+            var path = AppSettings.Save(
+                ("AdsTcpRouterEnabled", routerEnabledCheckBox.Checked),
                 ("AdsTcpRouterName", routerNameTextBox.Text.Trim()),
                 ("AdsTcpRouterLocalNetId", localNetIdTextBox.Text.Trim()),
-                ("AdsTcpRouterTcpPort", decimal.ToInt32(routerTcpPortInput.Value).ToString()),
+                ("AdsTcpRouterTcpPort", port),
                 ("AdsTcpRouterLoopbackIp", "127.0.0.1"),
-                ("AdsTcpRouterLoopbackPort", decimal.ToInt32(routerTcpPortInput.Value).ToString()),
+                ("AdsTcpRouterLoopbackPort", port),
                 ("AdsTcpRouterRemoteName", remoteNameTextBox.Text.Trim()),
                 ("AdsTcpRouterRemoteAddress", remoteAddressTextBox.Text.Trim()),
                 ("AdsAmsNetId", remoteNetIdTextBox.Text.Trim()));
@@ -418,7 +421,7 @@ public partial class Config : UserControl
     // 配置页和通信服务读取同一份运行配置。
     private static string Read(string key, string fallback = "")
     {
-        string? value = AdsConnectionSettings.Read(key);
+        string? value = AppSettings.Read(key);
         if (value == null)
         {
             return fallback;
@@ -493,26 +496,4 @@ public partial class Config : UserControl
     // 判断当前是否选择 WaveMaker 内置方案。
     private bool IsWaveMakerModeSelected() => waveGeneratorModeComboBox.SelectedIndex == 1;
     private bool IsLegacyModeSelected() => waveGeneratorModeComboBox.SelectedIndex == 2;
-
-    private static void SaveSettings(params (string Key, string Value)[] values)
-    {
-        var configuration = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None);
-        foreach (var (key, value) in values)
-            Set(configuration.AppSettings.Settings, key, value);
-        configuration.Save(ConfigurationSaveMode.Modified);
-        ConfigurationManager.RefreshSection("appSettings");
-    }
-
-    // 新增或更新一个 App.config 配置项。
-    private static void Set(KeyValueConfigurationCollection settings, string key, string value)
-    {
-        if (settings[key] is null)
-        {
-            settings.Add(key, value);
-        }
-        else
-        {
-            settings[key]!.Value = value;
-        }
-    }
 }

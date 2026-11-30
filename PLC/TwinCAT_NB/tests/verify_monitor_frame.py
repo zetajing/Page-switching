@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
-SWITCH = next((p for p in ROOT.parents if (p / "App.config").is_file()), ROOT.parents[1] / "switch")
+SWITCH = next((p for p in ROOT.parents if (p / "appsettings.defaults.json").is_file()), ROOT.parents[1] / "switch")
 
 class MonitorFrameChecks(unittest.TestCase):
     def test_plc_layout_and_publication(self):

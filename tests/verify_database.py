@@ -12,7 +12,8 @@ class DatabaseChecks(unittest.TestCase):
     def test_archive_and_dll_storage_contract(self):
         sources = ['Database/DatabaseArchive.cs', 'Database/DatabaseStore.cs',
                    'Database/DatabaseRows.cs', 'Database/DatabaseSyncService.cs',
-                   'Wave/Acquisition/WaveDataModels.cs', 'Wave/Legacy/WaveTrajectoryFile.cs', 'Infrastructure/ProgramDataPaths.cs']
+                   'Wave/Acquisition/WaveDataModels.cs', 'Wave/Legacy/WaveTrajectoryFile.cs', 'Infrastructure/ProgramDataPaths.cs',
+                   'Infrastructure/AppSettings.cs']
         with tempfile.TemporaryDirectory(prefix='SwitchDatabase_') as directory:
             folder = Path(directory)
             links = ''.join(f'<Compile Include="{escape(str(ROOT / path))}" />' for path in sources)
@@ -22,7 +23,7 @@ class DatabaseChecks(unittest.TestCase):
                 '<OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms>'
                 '<ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>'
                 '</PropertyGroup><ItemGroup>' + links + references +
-                '<PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />'
+                f'<EmbeddedResource Include="{escape(str(ROOT / "appsettings.defaults.json"))}" LogicalName="Page_switching.appsettings.defaults.json" />'
                 '<PackageReference Include="System.Data.SqlClient" Version="4.8.6" /></ItemGroup></Project>', encoding='utf-8')
             (folder / 'Program.cs').write_text((ROOT / 'tests/database_checks.cs.txt').read_text(encoding='utf-8'), encoding='utf-8')
             result = subprocess.run(['dotnet', 'run', '--project', str(folder / 'Probe.csproj'), '-c', 'Release', '-v', 'quiet', '--', str(folder)],

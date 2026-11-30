@@ -12,7 +12,7 @@ internal enum ControlStation
 internal static class ControlStationIdentity
 {
     internal const string SettingKey = "ControlStationIdentity";
-    internal static ControlStation Current => Parse(AdsConnectionSettings.Read(SettingKey));
+    internal static ControlStation Current => Parse(AppSettings.Read(SettingKey));
 
     // 未配置或未知值不推定为任何控制端，必须由操作人员明确选择。
     internal static ControlStation Parse(string? value) => value?.Trim() switch

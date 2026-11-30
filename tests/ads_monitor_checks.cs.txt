@@ -279,7 +279,7 @@ namespace Page_switching
         public int ConnectTimeoutMilliseconds { get; init; } = 1000;
         public string SnapshotSymbol { get; init; } = "GVL_HMI.stMonitor";
     }
-    internal static class AdsConnectionSettings
+    internal static class AppSettings
     {
         internal static NameValueCollection GetSettings() => new();
     }

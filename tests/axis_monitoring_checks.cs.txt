@@ -276,7 +276,7 @@ internal static class Program
 namespace Page_switching
 {
     internal static class OperationJournal { public static void Record(string page, string message) { } }
-    internal static class AdsConnectionSettings { public static NameValueCollection GetSettings() => new(); }
+    internal static class AppSettings { public static NameValueCollection GetSettings() => new(); }
     internal static class ControlStationIdentity { public static string? Parse(string? value) => value; public static ushort GetPlcCode(string? value) => 1; }
 }
 namespace InduLink.Abstractions

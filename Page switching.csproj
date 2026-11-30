@@ -183,7 +183,6 @@
     <!-- UI 试用：AntdUI 负责自动页控件，ScottPlot 负责现有采样数据的曲线显示。 -->
     <PackageReference Include="AntdUI" Version="2.4.12" />
     <PackageReference Include="ScottPlot.WinForms" Version="5.1.59" />
-    <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />
     <PackageReference Include="System.Data.SqlClient" Version="4.8.6" />
     <!-- DLL 引用不会传递原工程的 NuGet 依赖，显式保留对应版本供运行时使用。 -->
     <!-- 同步更新 ADS 与 Router，包含并发连接及 Router 重启后的连接恢复修复。 -->
@@ -195,6 +194,8 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- 内置默认值只用于首次启动，重新构建或发布不覆盖现场的 appsettings.json。 -->
+    <EmbeddedResource Include="appsettings.defaults.json" LogicalName="Page_switching.appsettings.defaults.json" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Text;
 
 namespace Page_switching;
@@ -11,7 +10,7 @@ internal static class OperationJournal
 
     internal static string FilePath => GetFilePath(DateTime.Now);
 
-    internal static string DirectoryPath => ResolveDirectory(ConfigurationManager.AppSettings["OperationLogDirectory"]);
+    internal static string DirectoryPath => ResolveDirectory(AppSettings.Read("OperationLogDirectory"));
 
     // 日志可选程序目录内的子目录，旧版配置指向外部时使用程序目录下的 Operations。
     internal static string ResolveDirectory(string? configuredDirectory)

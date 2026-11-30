@@ -13,7 +13,7 @@
 
 连接字符串采用 .NET SQL Server 格式，不支持 `jdbc:sqlserver://` Java URL。例如使用 SQL 账号时填写 `Server=localhost;Database=WaveControl;Integrated Security=False`，账号和密码分别填入下方输入框。`WaveControl` 需替换为实际已有的业务数据库名称。“连接并建表”只创建业务表，不创建数据库。保存和连接测试都会校验服务器、数据库及连接字符串格式；检测到 JDBC 时显示中文格式提示。
 
-数据库设置使用 `DatabaseEnabled`、`DatabaseConnectionString`、`DatabaseUserName`、`DatabasePassword`，保存到运行目录的 `Page switching.dll.config`。默认关闭，数据库账号由目标 SQL Server 管理，软件登录账号由本机账号库管理。
+数据库设置使用 `DatabaseEnabled`、`DatabaseConnectionString`、`DatabaseUserName`、`DatabasePassword`，保存到运行目录的 `appsettings.json`。默认关闭，数据库账号由目标 SQL Server 管理，软件登录账号由本机账号库管理。
 
 ## 保存内容
 

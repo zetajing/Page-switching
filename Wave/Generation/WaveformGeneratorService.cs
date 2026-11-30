@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -63,10 +62,10 @@ public sealed class WaveformGeneratorOptions
     public string WFastPath { get; init; } = string.Empty;
     public WaveformGeneratorMode Mode { get; init; } = WaveformGeneratorMode.ExternalExe;
 
-    // 从 App.config 读取波形生成方式和外部程序路径。
+    // 从 appsettings.json 读取波形生成方式和外部程序路径。
     public static WaveformGeneratorOptions FromConfiguration()
     {
-        var modeText = ConfigurationManager.AppSettings["WaveGeneratorMode"]?.Trim();
+        var modeText = AppSettings.Read("WaveGeneratorMode")?.Trim();
         var mode = Enum.TryParse<WaveformGeneratorMode>(modeText, ignoreCase: true, out var parsedMode)
             ? parsedMode
             : WaveformGeneratorMode.ExternalExe;
@@ -74,7 +73,7 @@ public sealed class WaveformGeneratorOptions
         return new WaveformGeneratorOptions
         {
             Mode = mode,
-            WFastPath = ConfigurationManager.AppSettings["WaveGeneratorPath"]?.Trim() ?? string.Empty
+            WFastPath = AppSettings.Read("WaveGeneratorPath")?.Trim() ?? string.Empty
         };
     }
 }
@@ -207,7 +206,7 @@ public sealed class WaveformGeneratorService : IDisposable
     {
         get
         {
-            var text = ConfigurationManager.AppSettings["WaveGeneratorMode"]?.Trim();
+            var text = AppSettings.Read("WaveGeneratorMode")?.Trim();
             return Enum.TryParse<WaveformGeneratorMode>(text, ignoreCase: true, out var mode)
                 ? mode
                 : _options.Mode;
@@ -222,7 +221,7 @@ public sealed class WaveformGeneratorService : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var configuredPath = ConfigurationManager.AppSettings["WaveGeneratorPath"]?.Trim();
+        var configuredPath = AppSettings.Read("WaveGeneratorPath")?.Trim();
         var wFastPath = string.IsNullOrWhiteSpace(configuredPath)
             ? _options.WFastPath
             : configuredPath;
