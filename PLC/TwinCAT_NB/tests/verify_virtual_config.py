@@ -18,8 +18,11 @@ class AxisConfigFixture:
     def __init__(self, root=None):
         root = ROOT if root is None else root
         path = root / "axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU"
-        source = re.sub(r"//[^\n]*", "", ET.parse(path).findtext(".//ST"))
+        block = ET.parse(path)
+        source = re.sub(r"//[^\n]*", "", block.findtext("./POU/Implementation/ST"))
         self.program = StBranch(source.replace("0.000001", "cVelocityTolerance"))
+        config_source = block.findtext("./POU/Method[@Name='ApplyAxisConfig']/Implementation/ST")
+        self.configure_axis = StBranch(re.sub(r"//[^\n]*", "", config_source))
         self.motion = NS(aConfig=[None] + [NS(**dict.fromkeys(FIELDS, 0)) for _ in range(4)],
                          xBusy=False, xUploadBusy=False, xMotionPermit=True,
                          xStart=False, xStop=False, xUpload=True, xAssemble=False, xReset=True,
@@ -35,9 +38,13 @@ class AxisConfigFixture:
         self.hmi = NS(stMonitor=NS(xAxesIdle=True))
         self.axes = [None] + [NS(Status=NS(StandStill=False, Disabled=True), NcToPlc=NS(ActVelo=0))
                               for _ in range(4)]
-        self.values = dict(i=0, GVL_motion=self.motion, GVL_axis=self.axis_data,
+        self.values = dict(GVL_motion=self.motion, GVL_axis=self.axis_data,
                            GVL_control=self.control, GVL_HMI=self.hmi,
-                           GVL_sy=NS(axis=self.axes), ABS=abs, cVelocityTolerance=0.000001)
+                           GVL_sy=NS(axis=self.axes), ABS=abs, cVelocityTolerance=0.000001,
+                           ApplyAxisConfig=self.apply_axis_config)
+
+    def apply_axis_config(self, Config):
+        self.configure_axis.run(dict(Config=Config))
 
     def scan(self):
         self.program.run(self.values)
@@ -136,7 +143,7 @@ class VirtualConfigChecks(unittest.TestCase):
         block = ET.parse(ROOT / "axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU")
         declaration = re.sub(r"//[^\n]*", "", block.findtext(".//Declaration"))
         fields = re.findall(r"^\s*(\w+)\s*:\s*(\w+)\s*;", declaration, re.M)
-        self.assertEqual(fields, [("i", "INT")])
+        self.assertEqual(fields, [])
         source = re.sub(r"//[^\n]*", "", block.findtext(".//ST"))
         self.assertIn("GVL_sy.axis[1].Status.StandStill", source)
         # 确认复用信号仍由真实仲裁和反馈块发布，而不是另造恒真的允许位。
@@ -144,10 +151,12 @@ class VirtualConfigChecks(unittest.TestCase):
         self.assertIn("GVL_control.xLocked := xLocked;", authority)
         for request in ("jogz", "jogf", "gohome"):
             self.assertIn("aAxis[j]." + request, authority)
-        feedback = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU").findtext(".//ST")
-        self.assertIn("GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesStopped", feedback)
-        self.assertIn("Status.Disabled", feedback)
-        self.assertIn("Status.IoDataInvalid", feedback)
+        feedback = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
+        self.assertIn("GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesStopped",
+                      feedback.findtext("./POU/Implementation/ST"))
+        summary = feedback.findtext("./POU/Method[@Name='UpdateAxisSummary']/Implementation/ST")
+        self.assertIn("Status.Disabled", summary)
+        self.assertIn("Status.IoDataInvalid", summary)
 
     def test_configuration_storage_does_not_depend_on_declaration_initializers(self):
         declaration = ET.parse(ROOT / "axis_4/GVLs/GVL_motion.TcGVL").findtext(".//Declaration")

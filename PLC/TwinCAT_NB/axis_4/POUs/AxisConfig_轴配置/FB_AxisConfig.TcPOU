@@ -4,9 +4,7 @@
     <Declaration><![CDATA[FUNCTION_BLOCK FB_AxisConfig
 // 轴配置单独在此填写，直接写入全局四轴参数。
 // 当前值仅用于虚拟轴调试；接实机时须按实际 NC 单位、行程和动态参数重新配置。
-VAR
-    i : INT; // 四轴配置下标，1～4；复用已有状态反馈，不另存初始化或空闲标志。
-END_VAR]]></Declaration>
+]]></Declaration>
     <Implementation>
       <ST><![CDATA[// 空闲反馈来自上一扫描；当前扫描的运动锁和 I/O 有效性由 MAIN 的 A02 更新。
 // 等待有效停稳、轴块/轨迹/拼表空闲，以及点动、回原、轨迹启动请求释放。
@@ -21,19 +19,29 @@ IF GVL_HMI.stMonitor.xAxesIdle AND NOT GVL_control.xLocked AND NOT GVL_control.x
     AND (ABS(GVL_sy.axis[2].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[3].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[4].NcToPlc.ActVelo) <= 0.000001) THEN
-    FOR i := 1 TO 4 DO
-        // 当前四根虚拟轴使用相同参数，空闲时直接应用本块数值，已有旧值也能更新。
-        // 200/12000 按本次虚拟轴调试确认；不作为实机速度、加速度能力。
-        GVL_motion.aConfig[i].lrMinPosition := -200;
-        GVL_motion.aConfig[i].lrMaxPosition := 200;
-        GVL_motion.aConfig[i].lrMaxVelocity := 200;
-        GVL_motion.aConfig[i].lrMaxAcceleration := 12000;
-        GVL_motion.aConfig[i].lrStopDeceleration := 100;
-        GVL_motion.aConfig[i].lrInitVelocity := 10;
-        GVL_motion.aConfig[i].lrStartTolerance := 10;
-    END_FOR
+    // 四轴通过同一个方法写入参数，调用顺序和轴号可直接核对。
+    ApplyAxisConfig(Config := GVL_motion.aConfig[1]);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[2]);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[3]);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[4]);
 END_IF
 ]]></ST>
     </Implementation>
+    <Method Name="ApplyAxisConfig" Id="{2555b10c-af62-4982-9877-469081f33075}">
+      <Declaration><![CDATA[METHOD PRIVATE ApplyAxisConfig
+VAR_IN_OUT
+    Config : ST_AxisConfig; // 直接更新所选轴的全局配置。
+END_VAR
+]]></Declaration>
+      <Implementation><ST><![CDATA[// 四根虚拟轴使用同一组调试参数，200/12000 仅为虚拟轴调试值。
+Config.lrMinPosition := -200;
+Config.lrMaxPosition := 200;
+Config.lrMaxVelocity := 200;
+Config.lrMaxAcceleration := 12000;
+Config.lrStopDeceleration := 100;
+Config.lrInitVelocity := 10;
+Config.lrStartTolerance := 10;
+]]></ST></Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

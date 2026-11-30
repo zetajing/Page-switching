@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 import re
 import unittest
-from plc_source import pou_source
+from plc_source import expand_axis_checks, pou_source
 import xml.etree.ElementTree as ET
 from verify_upload_assembly import StBranch
 from verify_virtual_config import AxisConfigFixture
@@ -65,7 +65,9 @@ class AxisEnableChecks(unittest.TestCase):
         fixture.scan()
         configs = fixture.motion.aConfig[1:]
         self.assertEqual(len(configs), 4)
-        feedback = pou_source(ROOT / 'axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU')
+        feedback_path = ROOT / 'axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU'
+        summary = ET.parse(feedback_path).findtext("./POU/Method[@Name='UpdateAxisSummary']/Implementation/ST")
+        feedback = expand_axis_checks(feedback_path, summary)
         monitor_check = re.search(r'GVL_HMI.stMonitor.xConfigValid\s*:=\s*'
                                   r'(GVL_HMI.stMonitor.xConfigValid\s+AND.*?);', feedback, re.S)[1]
         trajectory = pou_source(ROOT / 'axis_4/POUs/Trajectory_点位与轨迹/FB_FourAxisTrajectory.TcPOU')
@@ -77,6 +79,7 @@ class AxisEnableChecks(unittest.TestCase):
             self.assertTrue(values['xConfigValid'] and values['xManual'])
             values['GVL_HMI'] = NS(stMonitor=NS(xConfigValid=True))
             values['GVL_motion'] = fixture.motion
+            values['nAxis'] = axis
             values['aConfig'], values['i'] = fixture.motion.aConfig, axis
             self.assertTrue(StBranch.value(' '.join(monitor_check.split()), values))
             self.assertTrue(StBranch.value(' '.join(trajectory_check.split()), values))

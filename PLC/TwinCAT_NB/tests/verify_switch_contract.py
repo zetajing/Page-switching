@@ -76,7 +76,8 @@ class SwitchContractChecks(unittest.TestCase):
     def test_feedback_runs_after_axis_blocks(self):
         source = main_source(ROOT)
         # 检查真实调用顺序和次数，防止整理 Action 时漏调、重调或提前发布反馈。
-        calls = ["ReadStatus()", "fbAuthority(", "fbAxisConfig();", "aCommandGate[1](", "aCommandGate[4](",
+        calls = [f"GVL_sy.axis[{axis}].ReadStatus();" for axis in range(1, 5)] + [
+                 "fbAuthority(", "fbAxisConfig();", "aCommandGate[1](", "aCommandGate[4](",
                  "fbTrajectory(", "fbAxis1(", "fbAxis2(", "fbAxis3(", "fbAxis4(", "fbHmiFeedback();"]
         positions = [source.index(call) for call in calls]
         self.assertEqual(positions, sorted(positions))
@@ -90,7 +91,8 @@ class SwitchContractChecks(unittest.TestCase):
         self.assertIn("POUs\\Feedback_反馈\\FB_HmiFeedback.TcPOU", includes)
 
     def test_feedback_never_writes_axis_commands(self):
-        source = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU").findtext(".//ST")
+        feedback = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
+        source = "\n".join(item.text or "" for item in feedback.findall(".//ST"))
         source = re.sub(r"//[^\n]*", "", source)
         self.assertFalse(re.search(r"GVL_(axis|motion)\.\w+(?:\.\w+)*\s*:=", source))
         self.assertNotIn("GVL_pc.", source)

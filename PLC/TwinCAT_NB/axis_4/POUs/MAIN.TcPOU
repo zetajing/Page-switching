@@ -21,7 +21,7 @@ VAR
     nAbortReason : UINT; // 本扫描首个联停原因；0 表示没有联停请求。
     xAbort : BOOL; // 整组联停请求，汇总许可丢失、撤使能、命令冲突及限位等条件。
     xAxisFault : BOOL; // 任一基础轴错误或 NC 错误、I/O 无效，供轨迹块判断故障。
-    i : INT; // 四轴状态汇总的循环轴号，范围 1～4。
+    i : INT; // 控制权和轨迹条件汇总使用的轴号，范围 1～4。
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -53,11 +53,11 @@ A06_PublishFeedback();
     </Implementation>
     <Action Name="A01_ReadAxisStatus" Id="{d342207c-f231-5ee1-99f1-05ad1db0ec87}">
       <Implementation>
-        <ST><![CDATA[// 刷新四轴实际状态；只读取 NC 反馈，不要求持有控制权。
-// 先统一刷新轴状态，再决定四轴本周期的共同轨迹帧。
-FOR i := 1 TO 4 DO
- GVL_sy.axis[i].ReadStatus();
- END_FOR
+        <ST><![CDATA[// 固定按 1～4 号轴刷新 NC 实际状态，再进入本扫描的控制权判断。
+GVL_sy.axis[1].ReadStatus();
+GVL_sy.axis[2].ReadStatus();
+GVL_sy.axis[3].ReadStatus();
+GVL_sy.axis[4].ReadStatus();
 ]]></ST>
       </Implementation>
     </Action>
