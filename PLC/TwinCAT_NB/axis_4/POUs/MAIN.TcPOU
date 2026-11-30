@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="MAIN" Id="{df6a7805-2d1f-401a-b50b-7126627d78b7}" SpecialFunc="None">
-    <Declaration><![CDATA[// PlcTask 每 2 ms 调用；先刷新反馈，再判组条件，再轨迹，最后基础轴块。
+    <Declaration><![CDATA[// PlcTask 每 2 ms 调用，依次准备本扫描的数据、执行控制、发布反馈。
 // 每轴的 NC 引用、ADS 数据、参数及传感器索引必须一一对应。
 PROGRAM MAIN
 VAR
@@ -25,7 +25,8 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[// 当前仅用于虚拟轴软件调试，明确给出运行许可。
+      <ST><![CDATA[// 1. 扫描准备：刷新 NC 状态，判断控制权，按空闲条件应用轴配置。
+// 当前仅用于虚拟轴软件调试，明确给出运行许可。
 // 接实机前必须将下一行替换为现场安全继电器的运行允许反馈。
 GVL_motion.xMotionPermit := TRUE;
 
@@ -38,6 +39,7 @@ A02_ControlAuthority();
 // 轴配置单独处理，使用当前运动锁和现有空闲反馈。
 fbAxisConfig();
 
+// 2. 控制执行：转交手动命令，检查轨迹联锁，再调用四轴基础控制。
 // 取出授权站手动命令；通过命令门写入 GVL_axis 命令字段。
 A03_ManualCommands();
 
@@ -47,7 +49,7 @@ A04_TrajectoryControl();
 // 调用四轴基础控制；更新 NC 控制输出及 GVL_axis 实际反馈。
 A05_ManualAxes();
 
-// 发布本扫描执行后的反馈；只写 GVL_HMI，不产生运动命令。
+// 3. 反馈发布：将本扫描执行后的实际结果写入 GVL_HMI，供上位机读取。
 A06_PublishFeedback();
 ]]></ST>
     </Implementation>

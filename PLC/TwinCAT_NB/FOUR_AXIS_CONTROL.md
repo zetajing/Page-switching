@@ -2,29 +2,27 @@
 
 当前实现参考 `PLC-2M-20241113（60分钟）\PLC-2M-20241113（60分钟）\TwinCAT Project1\setpositionGen` 的位置表、首点定位及 2 ms 外部给定流程。参考工程未修改。PC 先读取四轴实际配置并预检整表，合格后才将四轴位置点的所有段下发到独立接收区，全部段确认后单独请求 PLC 统一拼接，完整表拼好后才允许启动。
 
-## 代码分工
+## PLC 程序划分
 
-`POUs` 按功能分目录，`MAIN` 只保留虚拟轴运行许可设置和六个 Action 的顺序调用。各 Action 共用 MAIN 的原有变量和功能块实例，四轴仍固定对应 NC 轴 1..4。
+`PlcTask` 每 2 ms 调用一次 [MAIN](axis_4/POUs/MAIN.TcPOU)。`MAIN` 按准备、执行、发布三段组织扫描。找具体业务时，再进入 `POUs` 下对应的功能目录。
 
 | 目录 | 程序 | 职责 |
 | --- | --- | --- |
-| `Feedback_反馈` | `FB_HmiFeedback` | 发布实际位置、使能、故障等只读反馈，不发运动命令 |
-| `ControlAuthority_控制权` | `FB_ControlAuthority`、`F_ControlDecision` | 处理申请、释放、心跳、优先级及统一交接锁 |
-| `ManualControl_手动控制` | `FB_AxisCommandGate`、`FB_AxisControl` | 转交授权站手动命令；逐轴执行 Power、Reset、Jog、Home、Stop |
-| `Trajectory_点位与轨迹` | `FB_FourAxisTrajectory`、`F_TrajectoryPoint` | 收段、拼表、配置及启动就绪检查、首点定位、外部给定、联停及退出 |
+| 控制权 | [FB_ControlAuthority](axis_4/POUs/ControlAuthority_控制权/FB_ControlAuthority.TcPOU)、`F_ControlDecision` | 处理站点心跳、申请、释放和优先级，公布谁有控制权 |
+| 轴配置 | [FB_AxisConfig](axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU)、参数校验函数 | 空闲时设置虚拟轴参数。其他块统一读取 `GVL_motion.aConfig` |
+| 手动控制 | [FB_AxisCommandGate](axis_4/POUs/ManualControl_手动控制/FB_AxisCommandGate.TcPOU)、[FB_AxisControl](axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU) | 命令门负责取请求，单轴块负责执行使能、复位、点动、回原和停止 |
+| 点位与轨迹 | [FB_FourAxisTrajectory](axis_4/POUs/Trajectory_点位与轨迹/FB_FourAxisTrajectory.TcPOU)、`F_TrajectoryPoint` | 管理现有点位接收、拼表及组执行 |
+| 反馈 | [FB_HmiFeedback](axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU) | 汇总四轴实际状态、故障和心跳，发布给上位机读取 |
 
-在 TwinCAT 中展开 `MAIN` 可进入以下动作，每扫描按表中顺序执行：
+在 XAE 中展开 `MAIN`，可以打开表中的 Action。轴配置由 `MAIN` 直接调用，位于控制权仲裁和手动命令分派之间。
 
-| Action | 内容 |
+| 扫描阶段 | 按执行顺序看 |
 | --- | --- |
-| `A01_ReadAxisStatus` | 调用四轴 ReadStatus，刷新 NC 实际状态 |
-| `A02_ControlAuthority` | 汇总交接条件并调用控制权仲裁块 |
-| `A03_ManualCommands` | 取当前授权站的手动命令，通过四个命令门写入内部轴命令 |
-| `A04_TrajectoryControl` | 汇总现有轨迹联锁，调用点位与轨迹块 |
-| `A05_ManualAxes` | 每扫描调用 fbAxis1..4，更新异步 MC 块与实际轴反馈 |
-| `A06_PublishFeedback` | 在本扫描四轴块更新后，发布 GVL_HMI 反馈 |
+| 1. 准备 | `A01_ReadAxisStatus` 逐轴刷新 NC → `A02_ControlAuthority` 判断授权 → `fbAxisConfig()` 检查空闲并应用轴配置 |
+| 2. 执行 | `A03_ManualCommands` 转交手动请求 → `A04_TrajectoryControl` 判断组占用与命令冲突 → `A05_ManualAxes` 调用四个独立的轴控制实例 |
+| 3. 发布 | `A06_PublishFeedback` 把本扫描的执行结果发布到 `GVL_HMI.stMonitor` |
 
-手动命令转交放在轨迹调用之前，基础轴块放在轨迹调用之后，保持同扫描的命令冲突和组占用联锁。各实例名称、NC 映射、2 ms 周期及原有条件保持不变。
+追一个手动动作时，顺着三个数据区看。请求在 `GVL_control.aStation[站号].aAxis[轴号]`，PLC 内部的轴命令和执行结果在 `GVL_axis.Axis1..Axis4`，上位机读取的状态在 `GVL_HMI.stMonitor`。例如使能请求经命令门到 `xStart`，实际使能结果取 `MC_Power.Status`，通过 `xEnabled` 发布。
 
 收段、拼表与轨迹执行仍在 `FB_FourAxisTrajectory` 内。整表数值预检已迁移到上位机 `WavePointValidator.Validate`；PLC 状态 10 仅检查配置和轴就绪，`F_TrajectoryPoint` 用于运行送点。
 
