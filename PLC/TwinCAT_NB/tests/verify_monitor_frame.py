@@ -24,10 +24,15 @@ class MonitorFrameChecks(unittest.TestCase):
             ("nControlMode", "UINT"), ("nWaveState", "UINT"), ("uiWaveFaultCode", "UINT"), ("udiHeartbeat", "UDINT")]
             + [(f"Axis{i}", "ST_AxisMonitor") for i in range(1, 5)]
             + [('nTrajectoryState', 'UINT'), ('nReceivedCount', 'UDINT'), ('nLoadedCount', 'UDINT'), ('nPointCount', 'UDINT'), ('nCurrentPoint', 'UDINT'), ('udiReceivedSequence', 'UDINT'), ('udiAcceptedSequence', 'UDINT'), ('udiErrorId', 'UDINT'), ('nUploadStation', 'UINT'), ('xUploadBusy', 'BOOL'), ('xDataReady', 'BOOL'), ('xTrajectoryBusy', 'BOOL'), ('xRunning', 'BOOL'), ('xDone', 'BOOL'), ('xError', 'BOOL'), ('xStopped', 'BOOL'), ('xMotionPermit', 'BOOL'), ('xConfigValid', 'BOOL'), ('xAxesIdle', 'BOOL'), ('xAxisFault', 'BOOL'), ('xAxesStopped', 'BOOL'), ('udiProgramVersion', 'UDINT'), ('nBehaviorVersion', 'UINT'), ('nFaultAxis', 'UINT'), ('nFaultSource', 'UINT'), ('nFaultState', 'UINT'), ('udiCleanupErrorId', 'UDINT')])
-        source = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU").findtext(".//ST")
-        for i in range(1, 5):
-            for member, _ in axis:
-                self.assertIn(f"GVL_HMI.stMonitor.Axis{i}.{member} := GVL_axis.Axis{i}.{member};", source)
+        feedback = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
+        source = feedback.findtext("./POU/Implementation/ST")
+        calls = re.findall(r"^\s*PublishAxis\(AxisData := GVL_axis\.(Axis\d+), "
+                           r"AxisFeedback := GVL_HMI\.stMonitor\.(Axis\d+)\);", source, re.M)
+        self.assertEqual(calls, [(f"Axis{i}", f"Axis{i}") for i in range(1, 5)])
+        # 每轴共用的映射只应覆盖整帧约定的反馈字段，避免串轴、漏字段或改写轴命令。
+        publish_axis = feedback.findtext("./POU/Method[@Name='PublishAxis']/Implementation/ST")
+        self.assertEqual(publish_axis.splitlines(),
+                         [f"AxisFeedback.{member} := AxisData.{member};" for member, _ in axis])
         self.assertIn("GVL_HMI.stMonitor.nVersion := 4;", source)
         self.assertIn("GVL_HMI.stMonitor.udiProgramVersion := 2026102401;", source)
         self.assertIn("nByteSize := SIZEOF(GVL_HMI.stMonitor)", source)

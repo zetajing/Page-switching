@@ -92,38 +92,11 @@ GVL_HMI.stMonitor.nFaultSource := GVL_motion.nFaultSource;
 GVL_HMI.stMonitor.nFaultState := GVL_motion.nFaultState;
 GVL_HMI.stMonitor.udiCleanupErrorId := GVL_motion.udiCleanupErrorId;
 GVL_HMI.stMonitor.nByteSize := SIZEOF(GVL_HMI.stMonitor);
-GVL_HMI.stMonitor.Axis1.lrActualPosition := GVL_axis.Axis1.lrActualPosition;
-GVL_HMI.stMonitor.Axis1.lrSpeed := GVL_axis.Axis1.lrSpeed;
-GVL_HMI.stMonitor.Axis1.xHomed := GVL_axis.Axis1.xHomed;
-GVL_HMI.stMonitor.Axis1.xError := GVL_axis.Axis1.xError;
-GVL_HMI.stMonitor.Axis1.xPositiveLimit := GVL_axis.Axis1.xPositiveLimit;
-GVL_HMI.stMonitor.Axis1.xNegativeLimit := GVL_axis.Axis1.xNegativeLimit;
-GVL_HMI.stMonitor.Axis1.xOriginSignal := GVL_axis.Axis1.xOriginSignal;
-GVL_HMI.stMonitor.Axis1.xEnabled := GVL_axis.Axis1.xEnabled;
-GVL_HMI.stMonitor.Axis2.lrActualPosition := GVL_axis.Axis2.lrActualPosition;
-GVL_HMI.stMonitor.Axis2.lrSpeed := GVL_axis.Axis2.lrSpeed;
-GVL_HMI.stMonitor.Axis2.xHomed := GVL_axis.Axis2.xHomed;
-GVL_HMI.stMonitor.Axis2.xError := GVL_axis.Axis2.xError;
-GVL_HMI.stMonitor.Axis2.xPositiveLimit := GVL_axis.Axis2.xPositiveLimit;
-GVL_HMI.stMonitor.Axis2.xNegativeLimit := GVL_axis.Axis2.xNegativeLimit;
-GVL_HMI.stMonitor.Axis2.xOriginSignal := GVL_axis.Axis2.xOriginSignal;
-GVL_HMI.stMonitor.Axis2.xEnabled := GVL_axis.Axis2.xEnabled;
-GVL_HMI.stMonitor.Axis3.lrActualPosition := GVL_axis.Axis3.lrActualPosition;
-GVL_HMI.stMonitor.Axis3.lrSpeed := GVL_axis.Axis3.lrSpeed;
-GVL_HMI.stMonitor.Axis3.xHomed := GVL_axis.Axis3.xHomed;
-GVL_HMI.stMonitor.Axis3.xError := GVL_axis.Axis3.xError;
-GVL_HMI.stMonitor.Axis3.xPositiveLimit := GVL_axis.Axis3.xPositiveLimit;
-GVL_HMI.stMonitor.Axis3.xNegativeLimit := GVL_axis.Axis3.xNegativeLimit;
-GVL_HMI.stMonitor.Axis3.xOriginSignal := GVL_axis.Axis3.xOriginSignal;
-GVL_HMI.stMonitor.Axis3.xEnabled := GVL_axis.Axis3.xEnabled;
-GVL_HMI.stMonitor.Axis4.lrActualPosition := GVL_axis.Axis4.lrActualPosition;
-GVL_HMI.stMonitor.Axis4.lrSpeed := GVL_axis.Axis4.lrSpeed;
-GVL_HMI.stMonitor.Axis4.xHomed := GVL_axis.Axis4.xHomed;
-GVL_HMI.stMonitor.Axis4.xError := GVL_axis.Axis4.xError;
-GVL_HMI.stMonitor.Axis4.xPositiveLimit := GVL_axis.Axis4.xPositiveLimit;
-GVL_HMI.stMonitor.Axis4.xNegativeLimit := GVL_axis.Axis4.xNegativeLimit;
-GVL_HMI.stMonitor.Axis4.xOriginSignal := GVL_axis.Axis4.xOriginSignal;
-GVL_HMI.stMonitor.Axis4.xEnabled := GVL_axis.Axis4.xEnabled;
+// 四轴共用同一份字段映射，轴号在调用处一一对应，保留原 ADS 字段名。
+PublishAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stMonitor.Axis1);
+PublishAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stMonitor.Axis2);
+PublishAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stMonitor.Axis3);
+PublishAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stMonitor.Axis4);
 
 // 自动页从同一帧读取确认进度和准备条件，不用写成功冒充就绪。
 GVL_HMI.stMonitor.nTrajectoryState := GVL_motion.nState;
@@ -168,5 +141,25 @@ FOR i := 1 TO 4 DO
         OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
 END_FOR
 ]]></ST></Implementation>
+    <Method Name="PublishAxis" Id="{a10bb252-4093-42a0-abdd-82c980cd5792}">
+      <Declaration><![CDATA[METHOD PRIVATE PublishAxis
+// 直接读取基础轴块的反馈，并写入该轴的监控字段，不修改轴命令或状态。
+VAR_IN_OUT CONSTANT
+    AxisData : ST_AxisAds;
+END_VAR
+VAR_IN_OUT
+    AxisFeedback : ST_AxisMonitor;
+END_VAR
+]]></Declaration>
+      <Implementation><ST><![CDATA[AxisFeedback.lrActualPosition := AxisData.lrActualPosition;
+AxisFeedback.lrSpeed := AxisData.lrSpeed;
+AxisFeedback.xHomed := AxisData.xHomed;
+AxisFeedback.xError := AxisData.xError;
+AxisFeedback.xPositiveLimit := AxisData.xPositiveLimit;
+AxisFeedback.xNegativeLimit := AxisData.xNegativeLimit;
+AxisFeedback.xOriginSignal := AxisData.xOriginSignal;
+AxisFeedback.xEnabled := AxisData.xEnabled;
+]]></ST></Implementation>
+    </Method>
   </POU>
 </TcPlcObject>
