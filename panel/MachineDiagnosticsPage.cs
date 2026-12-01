@@ -44,12 +44,28 @@ public partial class MachineDiagnosticsPage : UserControl
         refreshButton.Enabled = false;
         copyButton.Enabled = false;
         parametersGrid.Rows.Clear(); // 读失败不能沿用上次成功参数。
-        diagnosticTextBox.Text = "正在读取 PLC 版本、状态和四轴参数……";
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        timeout.CancelAfter(5000);
+        diagnosticTextBox.Text = "正在读取 PLC 版本和状态……";
         try
         {
-            var snapshot = await _axisService.ReadDiagnosticsAsync(timeout.Token);
+            MachineDiagnosticsSnapshot snapshot;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
+            {
+                timeout.CancelAfter(5000);
+                snapshot = await _axisService.ReadDiagnosticFrameAsync(timeout.Token);
+            }
+            if (IsDisposed || Disposing || _lifetime.IsCancellationRequested) return;
+            // 参数读取等待期间先显示已读到的状态，参数失败时保留状态快照。
+            ApplySnapshot(snapshot);
+            diagnosticTextBox.AppendText("正在读取四轴参数……");
+            try
+            {
+                var limits = await _axisService.ReadDiagnosticParametersAsync(_lifetime.Token);
+                snapshot = snapshot with { Limits = limits };
+            }
+            catch (Exception ex) when (!_lifetime.IsCancellationRequested)
+            {
+                snapshot = snapshot with { ParameterError = AdsDiagnostics.DescribeException(ex) };
+            }
             if (IsDisposed || Disposing || _lifetime.IsCancellationRequested) return;
             ApplySnapshot(snapshot);
         }

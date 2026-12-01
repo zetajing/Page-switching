@@ -37,8 +37,8 @@ internal sealed record MachineDiagnosticsSnapshot(PlcMachineMonitor Frame,
 
 public sealed partial class AxisService
 {
-    // 查看诊断不要求控制权，只读真实反馈和参数；与现有读写共用串行门闩。
-    internal async Task<MachineDiagnosticsSnapshot> ReadDiagnosticsAsync(CancellationToken token)
+    // 整机状态先单独读取，释放门锁后页面就能显示这份快照。
+    internal async Task<MachineDiagnosticsSnapshot> ReadDiagnosticFrameAsync(CancellationToken token)
     {
         ThrowIfDisposed();
         await _operationGate.WaitAsync(token).ConfigureAwait(false);
@@ -48,17 +48,36 @@ public sealed partial class AxisService
             var client = GetConnectedClient() ?? throw new InvalidOperationException("控制 ADS 未连接，请等待主页面连接成功。");
             var frame = await client.ReadAnyAsync<PlcMachineMonitor>(
                 _options.SnapshotSymbol, cancellationToken: token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             frame.ValidateLayout();
-            AxisTrajectoryLimits[]? limits = null;
-            string? parameterError = null;
-            try { limits = await ReadAxisLimitsAsync(client, token).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                parameterError = AdsDiagnostics.DescribeException(ex);
-            }
-            return new(frame, limits, DateTimeOffset.Now, parameterError);
+            return new(frame, null, DateTimeOffset.Now, null);
         }
         finally { _operationGate.Release(); }
+    }
+
+    // 诊断页参数另行排队并限时，留出发送控制权心跳和停止命令的机会。
+    internal async Task<AxisTrajectoryLimits[]> ReadDiagnosticParametersAsync(CancellationToken token)
+    {
+        ThrowIfDisposed();
+        const int timeoutMilliseconds = 1000;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(timeoutMilliseconds);
+        try
+        {
+            await _operationGate.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try
+            {
+                var client = GetConnectedClient() ?? throw new InvalidOperationException("控制 ADS 未连接。");
+                var limits = await ReadAxisLimitsAsync(client, timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+                return limits;
+            }
+            finally { _operationGate.Release(); }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"读取 GVL_motion.aConfig[1..4] 超时（{timeoutMilliseconds} ms，含排队）。");
+        }
     }
 
     // 诊断与点位预检共用同一读参方法，不在上位机另设默认限值。

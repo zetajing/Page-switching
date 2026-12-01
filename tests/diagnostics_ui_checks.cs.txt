@@ -72,6 +72,7 @@ internal static class Program
         Check(grid.Rows.Count == 0, "failed read removes old parameters instead of displaying zero or stale rows");
         text = (string)Call(page, "BuildDiagnosticText")!;
         Check(text.Contains("读取失败") && !text.Contains("12003"), "failure can be copied without stale parameter values");
+        Check(text.Contains("PLC 程序发布号") && text.Contains("轴 1：实际位置="), "parameter failure preserves the PLC frame in the visible diagnostic");
         // 服务是失败记录的唯一来源；复制必须保持屏幕这一次诊断，不读后来发生的错误。
         var options = Create("AxisServiceOptions");
         var maps = Array.CreateInstance(Type("AxisSymbolMap"), 4);

@@ -19,7 +19,7 @@ Mainpage._axisService（创建一次）
 | --- | --- | --- |
 | 根目录 | [AxisService.cs](AxisService.cs)、[AxisServiceOptions.cs](AxisServiceOptions.cs) | 构造函数、`GetAxis`、`ConnectAsync` |
 | 手动控制 | [ManualControl/Axis.cs](ManualControl/Axis.cs)、[AxisService.Manual.cs](ManualControl/AxisService.Manual.cs) | `Axis.HomeAsync → HomeAxisAsync → PulseAxisAsync → PulseAllAsync` |
-| 反馈与诊断 | [AxisService.Feedback.cs](Feedback/AxisService.Feedback.cs)、[AxisService.Diagnostics.cs](Feedback/AxisService.Diagnostics.cs) | `ReadSnapshotAsync`、`ReadDiagnosticsAsync` |
+| 反馈与诊断 | [AxisService.Feedback.cs](Feedback/AxisService.Feedback.cs)、[AxisService.Diagnostics.cs](Feedback/AxisService.Diagnostics.cs) | `ReadSnapshotAsync`、`ReadDiagnosticFrameAsync`、`ReadDiagnosticParametersAsync` |
 | 控制权 | [AxisService.Authority.cs](ControlAuthority/AxisService.Authority.cs) | `ChangeControlAuthorityAsync`、`RequireControlAuthority` |
 | 点位下发 | [AxisService.PointUpload.cs](PointUpload/AxisService.PointUpload.cs) | `UploadWaveAsync → UploadWaveCoreAsync` |
 | 轨迹会话 | [AxisService.Trajectory.cs](Trajectory/AxisService.Trajectory.cs)、[AxisService.WaveSession.cs](Trajectory/AxisService.WaveSession.cs) | `StartWaveAsync → RunWaveOperationAsync → StartWaveCoreAsync` |

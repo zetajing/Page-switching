@@ -255,15 +255,33 @@ internal static class Program
                 Check(snapshots[0].IsMoving == true && service.LastError is null, "new heartbeat restores live axis feedback");
                 Check(await service.ReadJogSpeedLimitAsync(1, CancellationToken.None) == 180,
                     "an observer can read the effective jog limit without a motion write");
-                var diagnostic = await service.ReadDiagnosticsAsync(CancellationToken.None);
-                Check(!service.HasControlAuthority && diagnostic.Limits!.Length == 4, "read all parameters without authority");
-                Check(diagnostic.Frame.Axis1.ActualPosition == 12.5 && diagnostic.Limits![0].MinPosition == -200,
-                    "diagnostic uses real frame and PLC configuration");
+                var diagnostic = await service.ReadDiagnosticFrameAsync(CancellationToken.None);
+                Check(diagnostic.Frame.Axis1.ActualPosition == 12.5 && diagnostic.Limits is null,
+                    "diagnostic can display the actual frame before reading parameters");
+                var limits = await service.ReadDiagnosticParametersAsync(CancellationToken.None);
+                Check(!service.HasControlAuthority && limits.Length == 4 && limits[0].MinPosition == -200,
+                    "read real PLC configuration without authority");
                 Check(diagnostic.Format(null).Contains("PLC/NC 原始单位"), "diagnostic does not infer mechanical units");
                 AdsClient.Model.InvalidConfigRead = true;
-                diagnostic = await service.ReadDiagnosticsAsync(CancellationToken.None);
-                Check(diagnostic.Limits is null && diagnostic.ParameterError!.Contains("aConfig"), "invalid parameters stay unavailable, frame remains readable");
+                var configError = await Reject(() => service.ReadDiagnosticParametersAsync(CancellationToken.None), "invalid diagnostic parameter");
+                Check(configError.Message.Contains("aConfig") && diagnostic.Frame.Axis1.ActualPosition == 12.5,
+                    "parameter error has its own context and the frame remains readable");
                 AdsClient.Model.InvalidConfigRead = false;
+                // 慢读超时必须释放门锁，随后排队的单轴读参仍可执行。
+                plc.BlockConfigRead = true;
+                var slowParameters = service.ReadDiagnosticParametersAsync(CancellationToken.None);
+                var queuedRead = service.ReadJogSpeedLimitAsync(1, CancellationToken.None);
+                var timeout = await Reject(() => slowParameters, "slow diagnostic parameter timeout");
+                Check(timeout is TimeoutException && timeout.Message.Contains("aConfig") && await queuedRead.WaitAsync(TimeSpan.FromSeconds(2)) == 180,
+                    "bounded diagnostic parameters release the ADS gate on timeout");
+                using (var cancelled = new CancellationTokenSource())
+                {
+                    var cancelledRead = service.ReadDiagnosticParametersAsync(cancelled.Token);
+                    cancelled.Cancel();
+                    Check(await Reject(() => cancelledRead, "diagnostic caller cancellation") is OperationCanceledException,
+                        "closing the page keeps caller cancellation distinct from ADS timeout");
+                }
+                plc.BlockConfigRead = false;
                 Check(ReferenceEquals(service.GetAxis(1).Snapshot, snapshots[0]), "fixed axis receives latest read");
                 Check(!snapshots[0].IsEnabled, "enable display uses actual feedback");
                 await Reject(() => service.EnableAllAsync(CancellationToken.None), "manual command without authority");
@@ -694,17 +712,18 @@ namespace InduLink.Protocols.Ads
         }
         public async Task WriteManyAsync(IReadOnlyCollection<WriteRequest> requests, CancellationToken token)
         { foreach (var request in requests) await WriteAsync(request, token); }
-        public Task<ReadResult> ReadManyAsync(IReadOnlyCollection<ReadRequest> requests, CancellationToken token)
+        public async Task<ReadResult> ReadManyAsync(IReadOnlyCollection<ReadRequest> requests, CancellationToken token)
         {
             if (requests.First().Address.StartsWith("GVL_motion.aConfig["))
             {
+                if (Model.BlockConfigRead) await Task.Delay(Timeout.Infinite, token);
                 var values = Model.AxisLimits.SelectMany(axis => axis).Select(value => new ReadValue(value)).ToArray();
                 if (Model.InvalidConfigRead) values[0] = new ReadValue("invalid");
-                return Task.FromResult(new ReadResult(values));
+                return new ReadResult(values);
             }
-            lock (Model) return Task.FromResult(new ReadResult(new[] { new ReadValue(Model.AuthorityOwner),
+            lock (Model) return new ReadResult(new[] { new ReadValue(Model.AuthorityOwner),
                 new ReadValue(Model.Session && !Model.HoldSessionLock || !Model.ReleaseAllowed), new ReadValue(Model.AuthorityOwner == 1), new ReadValue(Model.AuthorityAck),
-                new ReadValue((ushort)1), new ReadValue(Model.FeedbackInvalid) }));
+                new ReadValue((ushort)1), new ReadValue(Model.FeedbackInvalid) });
         }
         public async Task<T> ReadAnyAsync<T>(string symbol, int[]? args = null, CancellationToken cancellationToken = default)
         {
@@ -769,7 +788,7 @@ namespace InduLink.Protocols.Ads
             Axis1 = new() { FeedbackValid = true }, Axis2 = new() { FeedbackValid = true },
             Axis3 = new() { FeedbackValid = true }, Axis4 = new() { FeedbackValid = true }
         };
-        public bool InvalidConfigRead;
+        public bool InvalidConfigRead, BlockConfigRead;
         public int JogLimitReads;
         public readonly List<WriteRequest> JogWriteCalls = new();
         public CancellationTokenSource? CancelAfterJogLimitRead, CancelAfterJogSpeedWrite;
