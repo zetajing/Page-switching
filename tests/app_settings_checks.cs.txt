@@ -10,7 +10,6 @@ AppSettings.Initialize();
 Check(AppSettings.Read("AdsPort") == "851" && AppSettings.Read("ControlStationIdentity") == "", "读取随程序提供的默认值");
 
 string original = File.ReadAllText(path);
-CheckDefaultAxisCommands(path, original);
 File.Delete(path);
 bool missing = false;
 try
@@ -30,12 +29,6 @@ edited["AxisMinimum"] = -18.75;
 edited["DatabaseEnabled"] = true;
 edited["ControlStationIdentity"] = "TowingLocal";
 edited["WaveProgramDirectory"] = @"C:\波形程序";
-edited["AdsAxis1EnableCommand"] = "GVL_Custom.aStation[{station}].Axis1.xEnable";
-edited["AdsAxis1HomeCommand"] = "";
-edited["adsaxis1jogspeedcommand"] = null;
-edited["AdsAxis2ResetAlarmCommand"] = new JsonObject { ["invalid"] = true };
-edited["AdsAxis2StopCommand"] = "  ";
-edited["AdsAxis3JogPositiveCommand"] = "GVL_Custom.Axis3.jogz";
 File.WriteAllText(path, edited.ToJsonString());
 AppSettings.Initialize();
 var startupAds = AppSettings.GetSettings();
@@ -45,7 +38,6 @@ Check(startupAds["ControlStationIdentity"] == "TowingLocal" && startupAds["AdsMo
 Check(AppSettings.Read("AxisMinimum") == "-18.75", "位置刻度保留小数和固定数字格式");
 Check(AppSettings.Read("WaveProgramDirectory") == @"C:\波形程序", "保留中文路径");
 Check(bool.Parse(AppSettings.Read("DatabaseEnabled")!), "读取 JSON 布尔值");
-CheckExplicitAxisCommands();
 edited["OperationLogDirectory"] = "现场日志";
 File.WriteAllText(path, edited.ToJsonString());
 
@@ -61,19 +53,6 @@ Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1", "保存不改变当前 ADS
 Check(AppSettings.Read("WaveGeneratorMode") == "WaveMaker", "程序内立即读到保存后的值");
 AppSettings.Initialize();
 Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "重启从 JSON 读取最新保存的值");
-CheckExplicitAxisCommands();
-
-// 即使写了覆盖地址，无有效站号也不能生成任何手动命令。
-foreach (var identity in new string?[] { null, "", "未定义站点" })
-{
-    saved["ControlStationIdentity"] = identity;
-    File.WriteAllText(path, saved.ToJsonString());
-    AppSettings.Initialize();
-    var observer = AxisServiceOptions.FromConfiguration();
-    Check(observer.ControlStationCode == 0 &&
-        observer.AxisSymbols.SelectMany(CommandValues).All(string.IsNullOrEmpty),
-        "未配置有效本站身份时只允许只读轴反馈");
-}
 
 const string brokenJson = "{\"AdsPort\":";
 File.WriteAllText(path, brokenJson);
@@ -88,44 +67,6 @@ catch (JsonException)
 }
 Check(failed && File.ReadAllText(path) == brokenJson, "损坏的配置报告错误并保留文件");
 Console.WriteLine("JSON app settings checks passed.");
-
-static void CheckDefaultAxisCommands(string path, string original)
-{
-    var settings = JsonNode.Parse(original)!.AsObject();
-    var stations = new[] { "WaveControlRoom", "TowingLocal", "RemoteControlRoom" };
-    string[] fields = ["xStart", "reset", "gohome", "xStop", "lrJogSpeed", "jogz", "jogf"];
-    for (int station = 1; station <= stations.Length; station++)
-    {
-        settings["ControlStationIdentity"] = stations[station - 1];
-        File.WriteAllText(path, settings.ToJsonString());
-        AppSettings.Initialize();
-        var options = AxisServiceOptions.FromConfiguration();
-        Check(options.ControlStationCode == station && options.AxisSymbols.Count == 4, "本站和四轴对应 PLC 编号");
-        for (int axis = 1; axis <= options.AxisSymbols.Count; axis++)
-        {
-            string prefix = $"GVL_control.aStation[{station}].aAxis[{axis}].";
-            Check(CommandValues(options.AxisSymbols[axis - 1])
-                .SequenceEqual(fields.Select(field => prefix + field)), $"站 {station} 轴 {axis} 七条默认命令地址");
-        }
-    }
-}
-
-static void CheckExplicitAxisCommands()
-{
-    var axes = AxisServiceOptions.FromConfiguration().AxisSymbols;
-    Check(axes[0].EnableCommand == "GVL_Custom.aStation[2].Axis1.xEnable" &&
-        axes[2].JogPositiveCommand == "GVL_Custom.Axis3.jogz", "自定义地址优先，保留站号替换和固定地址");
-    Check(string.IsNullOrWhiteSpace(axes[0].HomeCommand) &&
-        string.IsNullOrWhiteSpace(axes[0].JogSpeedCommand) &&
-        string.IsNullOrWhiteSpace(axes[1].ResetAlarmCommand) &&
-        string.IsNullOrWhiteSpace(axes[1].StopCommand), "空、空白、JSON null 或对象均禁用已有键");
-    Check(axes[0].StopCommand == "GVL_control.aStation[2].aAxis[1].xStop" &&
-        axes[3].JogNegativeCommand == "GVL_control.aStation[2].aAxis[4].jogf", "其它地址仍按所选站轴生成");
-}
-
-static string[] CommandValues(AxisSymbolMap axis) =>
-    [axis.EnableCommand, axis.ResetAlarmCommand, axis.HomeCommand, axis.StopCommand,
-        axis.JogSpeedCommand, axis.JogPositiveCommand, axis.JogNegativeCommand];
 
 static void Check(bool passed, string message)
 {

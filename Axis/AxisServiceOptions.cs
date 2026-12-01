@@ -29,7 +29,7 @@ public sealed class AxisServiceOptions
     public double MaximumPosition { get; init; } = 20;
     public IReadOnlyList<AxisSymbolMap> AxisSymbols { get; init; } = Array.Empty<AxisSymbolMap>();
 
-    // ADS 连接取运行配置，手动命令默认指向本站在 PLC 的四轴命令区。
+    // ADS 连接参数和四根轴的变量地址都来自程序的运行配置。
     public static AxisServiceOptions FromConfiguration(NameValueCollection? settings = null)
     {
         if (settings == null)
@@ -41,7 +41,16 @@ public sealed class AxisServiceOptions
         var symbols = new AxisSymbolMap[4];
         for (var axisNumber = 1; axisNumber <= 4; axisNumber++)
         {
-            symbols[axisNumber - 1] = ReadAxisSymbols(settings, stationCode, axisNumber);
+            symbols[axisNumber - 1] = new AxisSymbolMap
+            {
+                EnableCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}EnableCommand"),
+                ResetAlarmCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}ResetAlarmCommand"),
+                HomeCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}HomeCommand"),
+                StopCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}StopCommand"),
+                JogSpeedCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}JogSpeedCommand"),
+                JogPositiveCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}JogPositiveCommand"),
+                JogNegativeCommand = ReadCommandSymbol(settings, stationCode, $"AdsAxis{axisNumber}JogNegativeCommand")
+            };
         }
 
         return new AxisServiceOptions
@@ -62,39 +71,16 @@ public sealed class AxisServiceOptions
         };
     }
 
-    private static AxisSymbolMap ReadAxisSymbols(NameValueCollection settings, ushort stationCode, int axisNumber)
+    // 未配置本站身份时不生成命令地址；普通方法可直接进入并逐项查看配置值。
+    private static string ReadCommandSymbol(NameValueCollection settings, ushort stationCode, string key)
     {
-        // 本站身份缺失或无效时，默认和自定义的命令都不能发送。
         if (stationCode == 0)
         {
-            return new AxisSymbolMap();
+            return "";
         }
 
+        string symbol = settings[key] ?? "";
         string stationNumber = stationCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string axis = axisNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string mailbox = $"GVL_control.aStation[{stationNumber}].aAxis[{axis}]";
-
-        string ReadCommand(string name, string plcMember)
-        {
-            string key = $"AdsAxis{axis}{name}";
-            string? configured = settings[key];
-            // 只有缺少键时才生成地址。已有地址和显式留空禁用的设置均优先。
-            if (configured is null && !settings.AllKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
-            {
-                return $"{mailbox}.{plcMember}";
-            }
-            return configured?.Replace("{station}", stationNumber) ?? "";
-        }
-
-        return new AxisSymbolMap
-        {
-            EnableCommand = ReadCommand(nameof(AxisSymbolMap.EnableCommand), "xStart"),
-            ResetAlarmCommand = ReadCommand(nameof(AxisSymbolMap.ResetAlarmCommand), "reset"),
-            HomeCommand = ReadCommand(nameof(AxisSymbolMap.HomeCommand), "gohome"),
-            StopCommand = ReadCommand(nameof(AxisSymbolMap.StopCommand), "xStop"),
-            JogSpeedCommand = ReadCommand(nameof(AxisSymbolMap.JogSpeedCommand), "lrJogSpeed"),
-            JogPositiveCommand = ReadCommand(nameof(AxisSymbolMap.JogPositiveCommand), "jogz"),
-            JogNegativeCommand = ReadCommand(nameof(AxisSymbolMap.JogNegativeCommand), "jogf")
-        };
+        return symbol.Replace("{station}", stationNumber);
     }
 }

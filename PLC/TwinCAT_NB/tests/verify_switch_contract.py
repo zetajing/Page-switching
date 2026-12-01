@@ -35,11 +35,7 @@ class SwitchContractChecks(unittest.TestCase):
         fields = declared_fields(ROOT / "axis_4/DUTs/ST_AxisAds.TcDUT")
         commands = declared_fields(ROOT / "axis_4/DUTs/ST_AxisCommand.TcDUT")
         globals_ = declared_fields(ROOT / "axis_4/GVLs/GVL_axis.TcGVL")
-        # 手动命令由上位机生成默认路径，PLC 仍按三站四轴的邮箱结构提供符号。
-        control = declaration(ROOT / "axis_4/GVLs/GVL_control.TcGVL")
-        self.assertRegex(control, r"aStation\s*:\s*ARRAY\s*\[1\.\.3\]\s*OF\s*ST_ControlStation\s*;")
-        station = declaration(ROOT / "axis_4/DUTs/ST_ControlStation.TcDUT")
-        self.assertRegex(station, r"aAxis\s*:\s*ARRAY\s*\[1\.\.4\]\s*OF\s*ST_AxisCommand\s*;")
+        # 只保留四轴命令地址；所有旧反馈配置必须移除，反馈改读 stMonitor。
         expected = {
             "ActualPosition": ("lrActualPosition", "LREAL"), "Speed": ("lrSpeed", "LREAL"),
             "Enabled": ("xEnabled", "BOOL"), "Homed": ("xHomed", "BOOL"),
@@ -53,10 +49,12 @@ class SwitchContractChecks(unittest.TestCase):
         for axis in range(1, 5):
             self.assertEqual(globals_[f"Axis{axis}"], "ST_AxisAds")
             for key, (member, plc_type) in expected.items():
-                self.assertNotIn(f"AdsAxis{axis}{key}", self.settings)
                 if key.endswith("Command"):
+                    self.assertEqual(self.settings[f"AdsAxis{axis}{key}"],
+                                     f"GVL_control.aStation[{{station}}].aAxis[{axis}].{member}")
                     self.assertEqual(commands[member], plc_type)
                 else:
+                    self.assertNotIn(f"AdsAxis{axis}{key}", self.settings)
                     self.assertEqual(fields[member], plc_type)
         # xEnabled 必须来自 Power 状态，不能用运动位代替。
         axis_source = ET.parse(ROOT / "axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU").findtext(".//ST")

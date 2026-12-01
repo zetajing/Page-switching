@@ -23,8 +23,6 @@ AMS Net ID 的前四段可以与当前 IP 不同。`851` 是 PLC Runtime 的 ADS
 
 系统 Router 和独立 Router 都使用 `AdsAmsNetId` 作为 PLC 的目标 AMS Net ID。
 
-四轴手动命令默认指向 `GVL_control.aStation[站号].aAxis[轴号]`，程序按 `ControlStationIdentity` 和轴号生成地址。现场需要自定义时，可在 `appsettings.json` 中保留原有的配置键，例如 `AdsAxis2JogPositiveCommand`。键值里的 `{station}` 会换成本站号，键值留空时禁用该命令。本站身份未配置或无效时，手动命令没有可写地址。
-
 ## 2. 选择 Router 模式并填写参数
 
 所有电脑都先在“PLC 连接目标”填写同一个 PLC AMS Net ID。页面只显示 PLC ADS 端口；需要更改 `AdsPort` 时，编辑上一步确认的运行配置并重启。
