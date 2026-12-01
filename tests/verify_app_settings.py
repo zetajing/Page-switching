@@ -12,7 +12,8 @@ class AppSettingsChecks(unittest.TestCase):
     def test_initialize_and_save(self):
         with tempfile.TemporaryDirectory(prefix="SwitchAppSettings_") as directory:
             folder = Path(directory)
-            sources = ("Infrastructure/AppSettings.cs", "Infrastructure/ProgramDataPaths.cs")
+            sources = ("Infrastructure/AppSettings.cs", "Infrastructure/ProgramDataPaths.cs",
+                       "Infrastructure/ControlStationIdentity.cs", "Axis/AxisServiceOptions.cs")
             links = "".join(f'<Compile Include="{escape(str(ROOT / source))}" />' for source in sources)
             config = escape(str(ROOT / "appsettings.json"))
             (folder / "Probe.csproj").write_text(
