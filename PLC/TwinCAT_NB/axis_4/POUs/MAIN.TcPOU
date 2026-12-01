@@ -142,17 +142,21 @@ fbTrajectory(Axes := GVL_sy.axis, xAxesReady := xAxesReady, xAbort := xAbort, xA
         <ST><![CDATA[// 调用四轴基础控制；更新 NC 控制输出及 GVL_axis 实际反馈。
 // 每扫描调用四个实例，各自更新 Power/Jog/Home/Stop/Reset 的 Busy、Done、Error。
 // Axis1..4 固定对应 NC 引用 [1]..[4]，不通过选中轴号复用一个实例。
-// 公共许可和轨迹占用由轴块直接读取，下面只连接每根轴自己的数据。
+// 直接接入公共许可和本扫描轨迹块更新的占用位，单轴块从输入判断互锁。
 fbAxis1(Axis := GVL_sy.axis[1], Data := GVL_axis.Axis1, Config := GVL_motion.aConfig[1],
+    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[1], xNegativeLimit := GVL_motion.axNegativeLimit[1],
     xHomeSensor := GVL_motion.axHomeSensor[1]);
 fbAxis2(Axis := GVL_sy.axis[2], Data := GVL_axis.Axis2, Config := GVL_motion.aConfig[2],
+    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[2], xNegativeLimit := GVL_motion.axNegativeLimit[2],
     xHomeSensor := GVL_motion.axHomeSensor[2]);
 fbAxis3(Axis := GVL_sy.axis[3], Data := GVL_axis.Axis3, Config := GVL_motion.aConfig[3],
+    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[3], xNegativeLimit := GVL_motion.axNegativeLimit[3],
     xHomeSensor := GVL_motion.axHomeSensor[3]);
 fbAxis4(Axis := GVL_sy.axis[4], Data := GVL_axis.Axis4, Config := GVL_motion.aConfig[4],
+    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[4], xNegativeLimit := GVL_motion.axNegativeLimit[4],
     xHomeSensor := GVL_motion.axHomeSensor[4]);
 ]]></ST>

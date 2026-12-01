@@ -46,7 +46,7 @@ class AxisEnableChecks(unittest.TestCase):
                     Axis=NS(Status=NS(Moving=False, IoDataInvalid=False, Error=False,
                                       ExtSetPointGenEnabled=False), NcToPlc=NS(ActPos=0)),
                     Data=NS(xStart=True, xStop=False, reset=False),
-                    GVL_motion=NS(xMotionPermit=True, xBusy=False), GVL_control=NS(xCanCommand=True),
+                    xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
                     xPositiveLimit=False, xNegativeLimit=False,
                     fbPower=NS(Status=True), fbStop=NS(Busy=False, Done=False, Error=False),
                     fbJog=NS(Busy=False), fbHome=NS(Busy=False), fbReset=NS(Busy=False))
@@ -92,12 +92,29 @@ class AxisEnableChecks(unittest.TestCase):
         for condition in ('motion_permit', 'owner_permit', 'io', 'request'):
             values = self.fixture(configured=False)
             values['fbPower'].Status = False
-            if condition == 'motion_permit': values['GVL_motion'].xMotionPermit = False
-            elif condition == 'owner_permit': values['GVL_control'].xCanCommand = False
+            if condition == 'motion_permit': values['xMotionPermit'] = False
+            elif condition == 'owner_permit': values['xCanCommand'] = False
             elif condition == 'io': values['Axis'].Status.IoDataInvalid = True
             else: values['Data'].xStart = False
             self.program.run(values)
             self.assertFalse(values['xEnable'], condition)
+
+    def test_main_connects_each_axis_to_the_current_scan_inputs(self):
+        # 逐轴检查接线和顺序，避免漏接输入或让 FB 再去读全局状态。
+        main = ET.parse(ROOT / 'axis_4/POUs/MAIN.TcPOU')
+        scan = main.findtext('./POU/Implementation/ST')
+        self.assertLess(scan.index('A04_TrajectoryControl();'), scan.index('A05_ManualAxes();'))
+        manual = main.findtext(".//Action[@Name='A05_ManualAxes']/Implementation/ST")
+        calls = re.findall(r'\bfbAxis([1-4])\(([^;]+)\);', manual)
+        self.assertEqual([axis for axis, _ in calls], ['1', '2', '3', '4'])
+        for axis, arguments in calls:
+            with self.subTest(axis=axis):
+                self.assertIn(f'Axis := GVL_sy.axis[{axis}]', arguments)
+                self.assertIn('xMotionPermit := GVL_motion.xMotionPermit', arguments)
+                self.assertIn('xCanCommand := GVL_control.xCanCommand', arguments)
+                self.assertIn('xGroupBusy := GVL_motion.xBusy', arguments)
+        source = pou_source(ROOT / 'axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU')
+        self.assertNotRegex(re.sub(r'//[^\n]*', '', source), r'\bGVL_')
 
     def test_position_limits_remain_active_when_only_speed_is_missing(self):
         values = self.fixture()
@@ -131,10 +148,10 @@ class AxisEnableChecks(unittest.TestCase):
             self.program.run(values)
             self.assertTrue(values['xStopExecute'])
             self.assertEqual(values['lrStopDeceleration'], 5 if configured else 0)
-            values['GVL_motion'].xBusy = True
+            values['xGroupBusy'] = True
             self.program.run(values)
             self.assertFalse(values['xStopExecute'], '轨迹占用时仍先由组控制退出')
-            values['GVL_motion'].xBusy = False
+            values['xGroupBusy'] = False
             values['Axis'].Status.ExtSetPointGenEnabled = True
             self.program.run(values)
             self.assertFalse(values['xStopExecute'])

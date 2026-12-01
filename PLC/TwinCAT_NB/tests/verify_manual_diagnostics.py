@@ -21,9 +21,10 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         axis = ET.parse(AXIS_PROJECT / "POUs/ManualControl_手动控制/FB_AxisControl.TcPOU")
         source = axis.findtext("./POU/Implementation/ST")
         # 提取真实手动许可及原因分支，运动块的状态在测试里作为输入。
+        permit = re.search(r"\bxPermit := .*?;", source)[0]
         common = source[source.index("xManual :="):source.index("// 6. 上位机主动复位")]
         jog = source[source.index("IF NOT xManual OR fbHome.Busy"):source.index("// 8. jogz 正向")]
-        cls.program = StBranch(without_comments(common + jog))
+        cls.program = StBranch(without_comments(permit + "\n" + common + jog))
         feedback = ET.parse(AXIS_PROJECT / "POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
         source = feedback.findtext("./POU/Implementation/ST")
         cls.publish = StBranch(without_comments(source[source.index("// 7. 手动诊断"):]))
@@ -35,8 +36,8 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         return dict(
             Data=NS(jogz=True, jogf=False, gohome=False, reset=False, lrJogSpeed=1),
             Axis=NS(Status=NS(Error=False, IoDataInvalid=False, ExtSetPointGenEnabled=False)),
-            Config=NS(lrMaxVelocity=2), GVL_control=NS(xCanCommand=True),
-            GVL_motion=NS(xBusy=False), xGroupBusy=False, xPermit=True, xConfigValid=True,
+            Config=NS(lrMaxVelocity=2), xMotionPermit=True, xCanCommand=True,
+            xGroupBusy=False, xConfigValid=True,
             xPositiveLimit=False, xNegativeLimit=False, xStopRequest=False, xJogArmed=True,
             fbPower=NS(Status=True, Enable_Positive=True, Enable_Negative=True),
             fbStop=NS(Busy=False), fbReset=NS(Busy=False), fbHome=NS(Busy=False),
@@ -47,10 +48,11 @@ class ManualDiagnosticsChecks(unittest.TestCase):
             (0, {}),
             (1, {"Axis.Status.IoDataInvalid": True}),
             (2, {"Axis.Status.Error": True}),
-            (3, {"xPermit": False, "GVL_control.xCanCommand": False}),
-            (4, {"xPermit": False}),
+            (3, {"xCanCommand": False}),
+            (3, {"xCanCommand": False, "xMotionPermit": False}),
+            (4, {"xMotionPermit": False}),
             (5, {"xConfigValid": False}),
-            (6, {"GVL_motion.xBusy": True, "xGroupBusy": True}),
+            (6, {"xGroupBusy": True}),
             (6, {"Axis.Status.ExtSetPointGenEnabled": True}),
             (7, {"xNegativeLimit": True, "xStopRequest": True}),
             (8, {"fbPower.Status": False}),

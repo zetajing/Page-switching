@@ -24,6 +24,8 @@
 
 追一个手动动作时，顺着三个数据区看。请求在 `GVL_control.aStation[站号].aAxis[轴号]`，PLC 内部的轴命令和执行结果在 `GVL_axis.Axis1..Axis4`，上位机读取的状态在 `GVL_HMI.stMonitor`。例如使能请求经命令门到 `xStart`，实际使能结果取 `MC_Power.Status`，通过 `xEnabled` 发布。
 
+在 `A05_ManualAxes` 的四个调用处可以直接看到三个公共输入的来源。`xMotionPermit` 取自 `GVL_motion.xMotionPermit`，`xCanCommand` 取自 `GVL_control.xCanCommand`，`xGroupBusy` 取自 `A04_TrajectoryControl` 本扫描更新的 `GVL_motion.xBusy`。
+
 查参数时直接打开 `GVL_motion.aConfig[轴号]`。手动轴块和参数校验函数按只读引用使用这份配置。现有轨迹块在启动时锁存参数，便于让一次运行和停车使用同一套数值。
 
 ### 手动按键没反应时先看这里
@@ -34,7 +36,7 @@
 | --- | --- |
 | **1. 控制权** `GVL_control.nOwner`、`GVL_control.xCanCommand` | 应看到 `nOwner=2`、`xCanCommand=TRUE`。若不满足，先看 `GVL_control.aStation[2].xOnline` 和同序号的 `nResult`，确认是站点失联、交接锁定还是其他站持有。 |
 | **2. 请求到没到** `GVL_control.aStation[2].aAxis[1]`、`GVL_axis.Axis1` | 对比同名请求。使能看 `xStart`，点动看 `jogz` / `jogf`，回原看 `gohome`。邮箱有值而轴区没有时，看 `MAIN.nManualStation` 是否等于 2。交接扫描中它为 0。 |
-| **3. 轴为什么没执行** `MAIN.fbAxis1` | 使能先看 `xPermit` 和 `GVL_sy.axis[1].Status.IoDataInvalid`。使能后无法点动，先看 `xStopRequest`、`xConfigValid`、`GVL_motion.xBusy`。`xManual=TRUE` 后仍不点动，再看 `xJogArmed` 和 `xJogSpeedValid`，以及两方向是否同时按下。 |
+| **3. 轴为什么没执行** `MAIN.fbAxis1` | 使能先看输入 `xMotionPermit`、`xCanCommand` 和 `GVL_sy.axis[1].Status.IoDataInvalid`。使能后无法点动，先看 `xStopRequest`、`xConfigValid`、`xGroupBusy`。`xManual=TRUE` 后仍不点动，再看 `xJogArmed` 和 `xJogSpeedValid`，以及两方向是否同时按下。 |
 | **4. 执行结果** `GVL_axis.Axis1` | `xEnabled` 是实际使能，`xMotorRun` 是实际运动，`xHomed` 是回原反馈。`xError=TRUE` 时记下 `udiErrorId`。若 PLC 反馈正确而软件显示不对，再查 `GVL_HMI.stMonitor.Axis1` 和监控心跳。 |
 
 `xJogArmed` 在停车或轨迹占用后需要两方向按钮都松开才会重新允许点动。点动速度和轴参数可同时观察 `GVL_axis.Axis1.lrJogSpeed` 和 `GVL_motion.aConfig[1].lrMaxVelocity`。

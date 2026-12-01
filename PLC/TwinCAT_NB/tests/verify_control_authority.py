@@ -226,7 +226,7 @@ class AxisInterlockChecks(unittest.TestCase):
         program = StBranch(permit + " xEnable := " + enable + "; xReset := " + reset + "; " + manual)
         for invalid in (False, True):
             values = dict(Data=NS(xStart=True, reset=True, xStop=False),
-                          GVL_motion=NS(xMotionPermit=True, xBusy=False), GVL_control=NS(xCanCommand=True),
+                          xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
                           xConfigValid=True, xHoldPower=False, Axis=NS(Status=NS(
                               IoDataInvalid=invalid, Moving=False, Error=False, ExtSetPointGenEnabled=False)),
                           rtReset=NS(Q=True), xStopRequest=False,
