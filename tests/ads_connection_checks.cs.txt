@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using InduLink.Abstractions;
 using InduLink.Protocols.Ads;
 using Page_switching;
 
@@ -12,7 +13,13 @@ async Task ExpectCanceled(Task task)
 {
     try { await task; }
     catch (OperationCanceledException) { checks++; return; }
-    throw new Exception("取消后不应报告连接成功。");
+    throw new Exception("取消后不应报告成功。");
+}
+async Task<T> ExpectFailure<T>(Task task) where T : Exception
+{
+    try { await task; }
+    catch (T failure) { return failure; }
+    throw new Exception($"应报告 {typeof(T).Name}。");
 }
 
 // 只替换网络客户端和无关业务成员，连接及重试方法直接编译仓库的实际源码。
@@ -102,7 +109,94 @@ using (var service = new AxisService(new AxisServiceOptions()))
 }
 Check(AdsClient.Instances.All(client => client.DisposeCount == 1), "替换后的新旧客户端都应只释放一次。");
 
-Console.WriteLine($"ADS connection lifecycle: {checks} checks passed (offline fake transport; no PLC writes).");
+AdsClient.Reset();
+using (var service = new AxisService(new AxisServiceOptions()))
+{
+    const string snapshot = "GVL_HMI.stMonitor";
+    const string positive = "test.axis2.forward";
+    const string negative = "test.axis2.reverse";
+    const string stopped = "GVL_axis.Axis2.xStopped";
+    await service.ConnectAsync(CancellationToken.None);
+
+    PlcMachineMonitor Frame(uint heartbeat, bool axesStopped) => new()
+    {
+        Version = PlcMachineMonitor.LayoutVersion,
+        Size = PlcMachineMonitor.ByteSize,
+        Heartbeat = heartbeat,
+        AxesStopped = axesStopped
+    };
+
+    Queue<(string Address, object Value)> ReadSequence(params (string Address, object Value)[] reads)
+    {
+        var remaining = new Queue<(string Address, object Value)>(reads);
+        AdsClient.OnRead = (address, _) =>
+        {
+            var expected = remaining.Dequeue();
+            Check(address == expected.Address, $"读取 {address}，预期 {expected.Address}。");
+            if (expected.Value is Exception failure) throw failure;
+            return Task.FromResult(expected.Value);
+        };
+        return remaining;
+    }
+
+    // 旧心跳不读方向；方向仍置位时，即使四轴停稳也不能确认。
+    var remaining = ReadSequence((snapshot, Frame(10, true)), (snapshot, Frame(10, true)),
+        (snapshot, Frame(11, true)), (positive, true), (snapshot, Frame(12, true)), (positive, false));
+    await service.WaitForJogStoppedAsync(2, true, CancellationToken.None);
+    Check(remaining.Count == 0, "必须等待新心跳且方向位清除，才可使用全轴停稳反馈。");
+
+    // 其他轴仍在运动时，只核对原点动轴的停稳位。
+    remaining = ReadSequence((snapshot, Frame(20, false)), (snapshot, Frame(21, false)),
+        (negative, false), (stopped, false), (snapshot, Frame(22, false)), (negative, false), (stopped, true));
+    await service.WaitForJogStoppedAsync(2, false, CancellationToken.None);
+    Check(remaining.Count == 0, "全轴未停时，必须读到原轴实际停稳。");
+
+    ReadSequence((snapshot, default(PlcMachineMonitor)));
+    var frameFailure = await ExpectFailure<InvalidOperationException>(
+        service.WaitForJogStoppedAsync(2, true, CancellationToken.None));
+    Check(frameFailure.Message.Contains(snapshot) && frameFailure.Message.Contains("布局不匹配"),
+        "旧版或损坏的监控帧须报告具体符号和布局错误。");
+
+    ReadSequence((snapshot, Frame(30, false)), (snapshot, Frame(31, false)), (positive, false),
+        (stopped, new IOException("测试符号读失败")));
+    var readFailure = await ExpectFailure<InvalidOperationException>(
+        service.WaitForJogStoppedAsync(2, true, CancellationToken.None));
+    Check(readFailure.Message.Contains(stopped) && readFailure.InnerException is IOException,
+        "单轴反馈读取失败须保留失败符号和底层原因。");
+
+    // 取消发生在反馈读取期间时，应退出请求并释放 ADS 门锁。
+    using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AdsClient.OnRead = async (_, token) =>
+        {
+            reading.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return Frame(40, true);
+        };
+        var pending = service.WaitForJogStoppedAsync(2, true, cancellation.Token);
+        await reading.Task.WaitAsync(cancellation.Token);
+        cancellation.Cancel();
+        await ExpectCanceled(pending);
+    }
+
+    // ADS 能读到反馈但 PLC 心跳未变，到期必须报停稳超时。
+    AdsClient.OnRead = (address, _) => address == snapshot
+        ? Task.FromResult<object>(Frame(50, true))
+        : throw new Exception("PLC 心跳未更新时不应读取方向或单轴停稳位。");
+    var timeout = await ExpectFailure<TimeoutException>(
+        service.WaitForJogStoppedAsync(2, true, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(8)));
+    Check(timeout.Message.Contains(positive) && timeout.Message.Contains(stopped),
+        "内部超时须报告方向及停稳反馈地址。");
+}
+
+Console.WriteLine($"ADS connection and jog stop confirmation: {checks} checks passed (offline fake transport; no PLC writes).");
+
+namespace InduLink.Abstractions
+{
+    public enum DataType { Bool, Double }
+    public sealed record WriteRequest(string DeviceId, string Address, DataType Type, object Value);
+}
 
 namespace InduLink.Protocols.Ads
 {
@@ -121,26 +215,56 @@ namespace InduLink.Protocols.Ads
     {
         public static readonly List<AdsClient> Instances = new();
         public static Func<AdsClient, CancellationToken, Task> OnConnect = (_, _) => Task.CompletedTask;
+        public static Func<string, CancellationToken, Task<object>> OnRead = UnexpectedRead;
+        public string DeviceId { get; }
         public bool IsConnected { get; set; }
         public int DisposeCount { get; private set; }
-        public AdsClient(AdsClientOptions options) { Instances.Add(this); }
+        public AdsClient(AdsClientOptions options) { DeviceId = options.DeviceId; Instances.Add(this); }
         public async Task ConnectAsync(CancellationToken token)
         {
             await OnConnect(this, token);
             IsConnected = true;
         }
+        public async Task<T> ReadAnyAsync<T>(string address, CancellationToken cancellationToken) =>
+            (T)await OnRead(address, cancellationToken);
+        public Task WriteAsync(WriteRequest request, CancellationToken token) => throw new NotSupportedException();
+        public Task WriteManyAsync(IReadOnlyCollection<WriteRequest> requests, CancellationToken token) =>
+            throw new NotSupportedException();
         public Task DisconnectAsync(CancellationToken token) { IsConnected = false; return Task.CompletedTask; }
         public void Dispose() { DisposeCount++; IsConnected = false; }
-        public static void Reset() { Instances.Clear(); OnConnect = (_, _) => Task.CompletedTask; }
+        public static void Reset()
+        {
+            Instances.Clear();
+            OnConnect = (_, _) => Task.CompletedTask;
+            OnRead = UnexpectedRead;
+        }
+        private static Task<object> UnexpectedRead(string address, CancellationToken token) =>
+            throw new NotSupportedException($"不应读取 {address}。");
     }
 }
 
 namespace Page_switching
 {
+    public sealed class AxisSymbolMap
+    {
+        public string EnableCommand { get; init; } = "";
+        public string ResetAlarmCommand { get; init; } = "";
+        public string HomeCommand { get; init; } = "";
+        public string StopCommand { get; init; } = "";
+        public string JogSpeedCommand { get; init; } = "";
+        public string JogPositiveCommand { get; init; } = "";
+        public string JogNegativeCommand { get; init; } = "";
+    }
+
     public sealed class AxisServiceOptions
     {
         public string SnapshotSymbol { get; init; } = "GVL_HMI.stMonitor";
-        public IReadOnlyList<int> AxisSymbols { get; init; } = new[] { 1, 2, 3, 4 };
+        public IReadOnlyList<AxisSymbolMap> AxisSymbols { get; init; } = Enumerable.Range(1, 4)
+            .Select(i => new AxisSymbolMap
+            {
+                JogPositiveCommand = $"test.axis{i}.forward",
+                JogNegativeCommand = $"test.axis{i}.reverse"
+            }).ToArray();
         public string AmsNetId { get; init; } = "1.2.3.4.1.1";
         public int AdsPort { get; init; } = 851;
         public int ConnectTimeoutMilliseconds { get; init; } = 100;
@@ -167,10 +291,12 @@ namespace Page_switching
         public ControlAuthorityStatus TestAuthorityStatus => _authorityStatus;
         public ushort ControlStationCode => 0;
         public bool HasControlAuthority => false;
+        public bool WaveOperationActive => false;
         public int AuthorityStarts { get; private set; }
         public int UnavailableSnapshotUpdates { get; private set; }
         private void StartAuthorityLoop() { AuthorityStarts++; }
         private Task StopAuthorityLoopAsync() => Task.CompletedTask;
+        private void RequireControlAuthority() => throw new NotSupportedException();
         public Task ShutdownWaveAsync() => Task.CompletedTask;
         private void EndRuntimeMonitoring(string reason) { }
         private object CreateUnavailableSnapshots(string reason) => new();

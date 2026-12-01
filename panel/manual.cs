@@ -20,8 +20,9 @@ namespace Page_switching
         private bool _jogPositive;
         private bool _jogStartFailed;
         private Axis? _jogAxis;
-        private long _jogRequestVersion;
         private CancellationTokenSource? _pendingJogStart;
+        private Task _jogStopTask = Task.CompletedTask;
+        private string? _jogStopStatus;
         private decimal? _jogSpeedLimit;
         private long _nextJogLimitRead;
         private int _jogLimitVersion;
@@ -238,13 +239,16 @@ namespace Page_switching
             string status = GetAxisStatusText(snapshot);
             if (!string.IsNullOrEmpty(snapshot.JogBlockReason) && snapshot.JogBlockReason != status)
                 status += $" · 点动受限（{snapshot.JogBlockReason}）";
+            if (_jogStopStatus is not null)
+                status = _jogStopStatus + " · " + status;
             selectedStatusLabel.Text = status;
-            selectedStatusLabel.ForeColor = GetStatusColor(snapshot);
+            selectedStatusLabel.ForeColor = _jogStopStatus is null ? GetStatusColor(snapshot) : UiPalette.Warning;
             selectedActualLabel.Text = FormatValue(snapshot.ActualPosition);
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
 
             bool canControlAxis = axis.CanControl;
-            bool canJog = canControlAxis && _jogSpeedLimit.HasValue;
+            // 手还按着时保持按钮启用，松手后锁住新点动，直到原轴停稳已确认。
+            bool canJog = canControlAxis && _jogSpeedLimit.HasValue && _jogStopStatus is null;
             SetCommandButtonEnabled(jogNegativeButton, canJog);
             SetCommandButtonEnabled(jogPositiveButton, canJog);
             SetCommandButtonEnabled(homeSelectedButton, canControlAxis);
@@ -367,7 +371,7 @@ namespace Page_switching
         private async void StopAllButton_Click(object? sender, EventArgs e)
         {
             await RunStopCommandAsync(
-                token => _axisService.StopAllAsync(token), "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
+                null, token => _axisService.StopAllAsync(token), "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
         }
 
         // 点击后触发当前所选轴的回零变量。
@@ -384,7 +388,7 @@ namespace Page_switching
         {
             Axis axis = SelectedAxis;
             await RunStopCommandAsync(
-                token => axis.StopAsync(token),
+                axis, token => axis.StopAsync(token),
                 $"已请求轴 {axis.AxisNumber} 停止，正在发送命令……", $"轴 {axis.AxisNumber} 停止命令已发送");
         }
 
@@ -409,7 +413,7 @@ namespace Page_switching
         // 写入点动速度和方向启动信号。
         private async Task StartJogAsync(bool positive)
         {
-            if (_jogActive || _commandInProgress || _stopRequestsInProgress > 0 || IsDisposed || !_jogSpeedLimit.HasValue)
+            if (_jogAxis is not null || _commandInProgress || _stopRequestsInProgress > 0 || IsDisposed || !_jogSpeedLimit.HasValue)
             {
                 return;
             }
@@ -424,7 +428,6 @@ namespace Page_switching
             _jogStartFailed = false;
             // 保存点动开始时的停止序号；旧点动结果不能覆盖之后的停止提示。
             long stopRequestVersion = _stopRequestVersion;
-            _jogRequestVersion = stopRequestVersion;
             OperationJournal.Record("手动控制",
                 $"请求轴 {axis.AxisNumber} {(positive ? "正向" : "负向")}点动，速度 {jogSpeedInput.Value:0.0}");
             try
@@ -458,46 +461,64 @@ namespace Page_switching
             }
         }
 
-        // 清除当前轴的点动方向信号。
-        private async Task StopActiveJogAsync()
-        {
-            if (!_jogActive || _jogAxis == null)
-            {
-                return;
-            }
+        // 松手、移出按钮、切轴和切页往往相邻，只提交一次方向清除。
+        private Task StopActiveJogAsync() => _jogActive ? ConfirmJogStopAsync() : _jogStopTask;
 
-            Axis axis = _jogAxis;
-            var positive = _jogPositive;
+        // 退出时先处理仍按住或未确认的点动，再释放手动 ADS 客户端。
+        internal Task FinishJogOnCloseAsync()
+        {
+            _refreshTimer.Stop();
+            return ConfirmJogStopAsync();
+        }
+
+        private Task ConfirmJogStopAsync()
+        {
+            if (IsDisposed || _jogAxis is null || !_jogStopTask.IsCompleted)
+                return _jogStopTask;
+
+            _jogStopTask = ConfirmJogStopCoreAsync(_jogAxis);
+            return _jogStopTask;
+        }
+
+        // 在确认前一直保留原轴和方向，失败时单轴停止或全停可再次清除同一方向。
+        private async Task ConfirmJogStopCoreAsync(Axis axis)
+        {
+            bool positive = _jogPositive;
             bool startFailed = _jogStartFailed;
+            long stopRequestVersion = _stopRequestVersion;
             _pendingJogStart?.Cancel();
             _jogActive = false;
-            _jogAxis = null;
-            // 松开或隐藏页面后的清零仍属于原点动，不能覆盖之后接受的停止请求。
-            var stopRequestVersion = _jogRequestVersion;
+            _jogStopStatus = $"轴 {axis.AxisNumber} 正在清除点动方向";
+            UpdateSelectedAxisDetails();
+            string result;
             try
             {
-                await axis.JogAsync(
-                    positive,
-                    false,
-                    0,
-                    _lifetimeCancellation.Token);
-                // 松手仍清零，成功清零不覆盖本次启动失败的原因。
-                if (!startFailed && CanUpdateCommandStatus(stopRequestVersion))
+                var token = _lifetimeCancellation.Token;
+                await axis.JogAsync(positive, false, 0, token);
+                if (!IsDisposed)
                 {
-                    ShowCommandResult($"轴 {axis.AxisNumber} 停止点动请求已发送");
+                    _jogStopStatus = $"轴 {axis.AxisNumber} 等待 PLC 确认停稳";
+                    UpdateSelectedAxisDetails();
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                // 页面释放时取消请求，异常不能逃出切换事件。
+                await _axisService.WaitForJogStoppedAsync(axis.AxisNumber, positive, token);
+                _jogAxis = null;
+                _jogStopStatus = null;
+                result = $"PLC 已确认轴 {axis.AxisNumber} 停稳";
             }
             catch (Exception ex)
             {
-                if (CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult("停止点动失败：" + ex.Message);
-                }
+                // 写入失败或等待超时后仍锁住点动，日志保留 ADS 原因。
+                _jogStopStatus = $"轴 {axis.AxisNumber} 停稳未确认（可点该轴停止或全停重试）";
+                result = _jogStopStatus + "：" + AdsDiagnostics.DescribeException(ex);
             }
+
+            if (!IsDisposed) UpdateSelectedAxisDetails();
+            // 确认成功不覆盖点动启动失败的原始原因，也不盖掉后来发出的显式停止结果。
+            if (CanUpdateCommandStatus(stopRequestVersion) && _stopRequestsInProgress == 0 &&
+                (!startFailed || _jogStopStatus is not null))
+                ShowCommandResult(result);
+            else
+                OperationJournal.Record("手动控制", result);
         }
 
         // 显示命令提交结果，再刷新 PLC 实际状态；提交成功不等于动作已经完成。
@@ -551,6 +572,7 @@ namespace Page_switching
 
         // 停止不受普通命令忙状态拦截；每次请求均交给轴服务排队，允许选轴停止后追加全停。
         private async Task RunStopCommandAsync(
+            Axis? axis,
             Func<CancellationToken, Task> action,
             string requestMessage,
             string successMessage)
@@ -561,7 +583,8 @@ namespace Page_switching
             }
 
             _stopRequestsInProgress++;
-            _pendingJogStart?.Cancel();
+            bool stopsJog = _jogAxis is not null && (axis is null || ReferenceEquals(_jogAxis, axis));
+            if (stopsJog) _pendingJogStart?.Cancel();
             // 每次停止先递增序号，再保存本次序号，避免旧任务覆盖新的停止结果。
             _stopRequestVersion++;
             long stopRequestVersion = _stopRequestVersion;
@@ -570,7 +593,11 @@ namespace Page_switching
             var commandSent = false;
             try
             {
-                await action(_lifetimeCancellation.Token);
+                // 显式停止照常提交，同一轴的点动清零并行排队，停止按钮不等待停稳轮询。
+                Task request = action(_lifetimeCancellation.Token);
+                if (stopsJog)
+                    _ = ConfirmJogStopAsync();
+                await request;
                 commandSent = true;
                 if (CanUpdateCommandStatus(stopRequestVersion))
                 {

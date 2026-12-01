@@ -179,7 +179,10 @@ internal static class Program
         // 轴 2 的上限读取故意延迟，检查切轴后不沿用轴 1 的允许速度。
         var selector = Field<AntdUI.Select>(page, "axisSelector");
         var axis2Limit = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var axis1Stopped = Pending();
         service.JogLimits[2] = axis2Limit.Task;
+        service.JogStopConfirmations[(1, true)] = axis1Stopped.Task;
+        axis2Feedback.IsMoving = false;
         speedInput.Value = 20M;
         Pump((Task)Invoke(page, "StartJogAsync", true)!);
         Check(service.JogStarts == 1 && Field<bool>(page, "_jogActive"), "空闲时应允许按下点动。");
@@ -187,14 +190,30 @@ internal static class Program
         selector.SelectedIndex = 1;
         Check(!buttons["jogPositiveButton"].Enabled && !buttons["jogNegativeButton"].Enabled,
             "轴 2 未读到上限时，两方向点动都不可用。");
-        Check(service.LastJogAxis == 1 && service.JogStops == 1, "切轴时在禁用点动按钮前清除原轴方向。");
-        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
-        Check(service.LastJogAxis == 1 && service.JogStops == 1, "切换选轴后的 MouseUp 不重复提交停止。");
-        Check(!Field<bool>(page, "_jogActive"), "点动松开后必须清理本次活动状态。");
-        var refresh = (Task)Invoke(page, "RefreshValuesAsync")!;
+        Check(service.LastJogStop == (1, true) && service.JogStops == 1 && service.LastJogConfirmation == (1, true),
+            "切轴时应清除轴 1 的原方向并等待轴 1 确认。");
+        var duplicateRelease = (Task)Invoke(page, "StopActiveJogAsync")!;
+        Check(service.JogStops == 1, "切换选轴后的 MouseUp 不重复提交停止。");
+        Check(!Field<bool>(page, "_jogActive") && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1,
+            "松开应立即结束按下状态，同时保留未确认的原轴。");
         axis2Limit.SetResult(2.05);
-        Pump(refresh);
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(!buttons["jogPositiveButton"].Enabled && !buttons["jogNegativeButton"].Enabled
+            && buttons["stopSelectedButton"].Enabled && buttons["stopAllButton"].Enabled,
+            "轴 2 已静止且读到上限，也不能代替原轴的停稳确认，停止按钮仍可用。");
+        Check(Field<AntdUI.Label>(page, "helperLabel").Text?.Contains("已确认") != true,
+            "只有松手写入成功时不能显示已确认停稳。");
+        Pump((Task)Invoke(page, "StartJogAsync", false)!);
+        Check(service.JogStarts == 1, "停稳未确认期间直接触发 MouseDown 也不能启动新点动。");
+        axis1Stopped.SetResult();
+        Pump(duplicateRelease);
+        PumpUntil(() => Field<Axis?>(page, "_jogAxis") is null);
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
         PumpUntil(() => buttons["jogPositiveButton"].Enabled);
+        Check(Field<AntdUI.Label>(page, "helperLabel").Text == "PLC 已确认轴 1 停稳",
+            "当前选中轴 2 时仍应报告轴 1 停稳。");
+        service.JogStopConfirmations.Remove((1, true));
+        axis2Feedback.IsMoving = null;
         Check(speedInput.Maximum == 2.0M && speedInput.Value == 2.0M && speedCaption.Text?.Contains("2") == true,
             "轴 2 的 2.05 上限向下取到可输入的 2.0，原先的大速度同时收回。");
         Pump((Task)Invoke(page, "StartJogAsync", false)!);
@@ -233,7 +252,7 @@ internal static class Program
         Check(service.JogStops == 3 && service.LastJogAxis == 1, "等待限速校验时松手也要清原轴。");
         pendingStart.SetResult();
         Pump(lateStart);
-        Check(service.JogStarts == 2 && Field<AntdUI.Label>(page, "helperLabel").Text == "轴 1 停止点动请求已发送",
+        Check(service.JogStarts == 2 && Field<AntdUI.Label>(page, "helperLabel").Text == "PLC 已确认轴 1 停稳",
             "松手后迟到的校验不能重新发方向或覆盖停止提示。");
         // 拒绝启动的原始原因应留在页面。松手仍清方向，避免掩盖现场排查需要的原因。
         service.JogStartLimitRead = Task.FromException(new InvalidOperationException("轴 1 点动上限已降低"));
@@ -243,6 +262,80 @@ internal static class Program
             && Field<AntdUI.Label>(page, "helperLabel").Text?.Contains("轴 1 点动上限已降低") == true,
             "被拒的点动在松手清方向后仍保留本次失败原因。");
         service.JogStartLimitRead = Task.CompletedTask;
+
+        // 清方向失败后保留原轴。其他轴停止也可以执行，但只有同轴停止能重试确认。
+        int confirmations = service.JogConfirmationCalls;
+        service.JogStopWrite = Task.FromException(new InvalidOperationException("方向位写入失败"));
+        Pump((Task)Invoke(page, "StartJogAsync", true)!);
+        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+        Check(service.JogConfirmationCalls == confirmations && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1,
+            "清方向失败时不能进入停稳确认或丢失原轴。");
+        Check(Field<AntdUI.Label>(page, "helperLabel").Text?.Contains("方向位写入失败") == true,
+            "应显示清方向失败的原始原因。");
+        selector.SelectedIndex = 1;
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Invoke(page, "StopSelectedButton_Click", buttons["stopSelectedButton"], EventArgs.Empty);
+        PumpUntil(() => Field<int>(page, "_stopRequestsInProgress") == 0);
+        Check(service.LastSelectedStopAxis == 2 && service.JogConfirmationCalls == confirmations
+            && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1 && !buttons["jogPositiveButton"].Enabled,
+            "停止其他轴后仍等待原点动轴确认。");
+        selector.SelectedIndex = 0;
+        service.JogStopWrite = Task.CompletedTask;
+        var selectedRetry = Pending();
+        service.JogStopConfirmations[(1, true)] = selectedRetry.Task;
+        Invoke(page, "StopSelectedButton_Click", buttons["stopSelectedButton"], EventArgs.Empty);
+        PumpUntil(() => service.JogConfirmationCalls > confirmations);
+        Check(service.LastSelectedStopAxis == 1 && service.LastJogConfirmation == (1, true)
+            && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1 && !buttons["jogNegativeButton"].Enabled,
+            "同轴停止须重新确认原轴，等待期间不能再点动。");
+        selectedRetry.SetResult();
+        PumpUntil(() => Field<int>(page, "_stopRequestsInProgress") == 0 && Field<Axis?>(page, "_jogAxis") is null);
+        service.JogStopConfirmations.Remove((1, true));
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+
+        // 方向位写入成功也可能等不到 PLC 反馈。全停应允许重试原方向的停稳确认。
+        service.JogStopConfirmations[(1, false)] = Task.FromException(new TimeoutException("等待 PLC 停稳超时"));
+        Pump((Task)Invoke(page, "StartJogAsync", false)!);
+        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+        Check(service.LastJogConfirmation == (1, false) && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1
+            && !buttons["jogPositiveButton"].Enabled && buttons["stopAllButton"].Enabled
+            && Field<AntdUI.Label>(page, "helperLabel").Text?.Contains("等待 PLC 停稳超时") == true,
+            "停稳超时应保留轴、反馈原因和全停入口。");
+        int allStopCalls = service.AllStopCalls;
+        confirmations = service.JogConfirmationCalls;
+        service.JogStopConfirmations.Remove((1, false));
+        Invoke(page, "StopAllButton_Click", buttons["stopAllButton"], EventArgs.Empty);
+        PumpUntil(() => Field<int>(page, "_stopRequestsInProgress") == 0 && Field<Axis?>(page, "_jogAxis") is null);
+        Check(service.AllStopCalls == allStopCalls + 1 && service.JogConfirmationCalls == confirmations + 1
+            && service.LastJogConfirmation == (1, false), "全停须重新确认原来未停稳的轴和方向。");
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+
+        // 页面隐藏会撤销点动，但停稳确认不依赖该页面的刷新定时器。
+        var hiddenStop = Pending();
+        service.JogStopConfirmations[(1, true)] = hiddenStop.Task;
+        Pump((Task)Invoke(page, "StartJogAsync", true)!);
+        int stopsBeforeHide = service.JogStops;
+        page.Hide();
+        Check(!Field<bool>(page, "_jogActive") && service.JogStops == stopsBeforeHide + 1
+            && Field<Axis?>(page, "_jogAxis")?.AxisNumber == 1, "隐藏页时应发出清方向并继续等待停稳。");
+        hiddenStop.SetResult();
+        PumpUntil(() => Field<Axis?>(page, "_jogAxis") is null);
+        service.JogStopConfirmations.Remove((1, true));
+        page.Show();
+        Field<System.Windows.Forms.Timer>(page, "_refreshTimer").Stop();
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+
+        // 关闭窗口时先等正在执行的同一次停稳确认，不能把手动 ADS 提前释放。
+        var closingStop = Pending();
+        service.JogStopConfirmations[(1, true)] = closingStop.Task;
+        Pump((Task)Invoke(page, "StartJogAsync", true)!);
+        Task closing = page.FinishJogOnCloseAsync();
+        Check(!closing.IsCompleted && ReferenceEquals(closing, page.FinishJogOnCloseAsync()),
+            "关闭窗口时须等待原轴确认，重复关闭沿用同一任务。");
+        closingStop.SetResult();
+        Pump(closing);
+        Check(Field<Axis?>(page, "_jogAxis") is null, "窗口关闭等待结束后，本次点动的停稳已确认。");
+        service.JogStopConfirmations.Remove((1, true));
 
         // 异常与取消都必须进入 finally，恢复同一个触发按钮。
         var error = Pending();
@@ -295,8 +388,7 @@ internal static class Program
 
     private static TaskCompletionSource Pending() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static T Field<T>(object target, string name) =>
-        (T)(target.GetType().GetField(name, Private)?.GetValue(target)
-            ?? throw new Exception("找不到字段：" + name));
+        (T)(target.GetType().GetField(name, Private) ?? throw new Exception("找不到字段：" + name)).GetValue(target)!;
     private static object? Invoke(object target, string name, params object[] arguments) =>
         (target.GetType().GetMethod(name, Private) ?? throw new Exception("找不到方法：" + name)).Invoke(target, arguments);
     private static void Check(bool condition, string message)
@@ -354,8 +446,12 @@ namespace Page_switching
         public int CommandCalls { get; private set; }
         public int JogStarts { get; private set; }
         public int JogStops { get; private set; }
+        public int JogConfirmationCalls { get; private set; }
         public int LastJogAxis { get; private set; }
         public double LastJogSpeed { get; private set; }
+        public (int AxisNumber, bool Positive) LastJogStop { get; private set; }
+        public (int AxisNumber, bool Positive) LastJogConfirmation { get; private set; }
+        public Dictionary<(int AxisNumber, bool Positive), Task> JogStopConfirmations { get; } = new();
         public Dictionary<int, Task<double>> JogLimits { get; } = new()
         {
             [1] = Task.FromResult(180.0), [2] = Task.FromResult(2.05),
@@ -363,7 +459,9 @@ namespace Page_switching
         };
         public Task<double> ReadJogSpeedLimitAsync(int axisNumber, CancellationToken token) => JogLimits[axisNumber];
         public Task JogStartLimitRead { get; set; } = Task.CompletedTask;
+        public Task JogStopWrite { get; set; } = Task.CompletedTask;
         public int SelectedStopCalls { get; private set; }
+        public int LastSelectedStopAxis { get; private set; }
         public int AllStopCalls { get; private set; }
         public int ReadCalls { get; private set; }
         public Task CommandTask { get; set; } = Task.CompletedTask;
@@ -382,8 +480,20 @@ namespace Page_switching
         public Task HomeAllAsync(CancellationToken token) => AcceptCommand();
         internal Task AcceptCommand() { CommandCalls++; return CommandTask; }
         public Task StopAllAsync(CancellationToken token) { AllStopCalls++; return AllStopTask; }
-        internal Task StopAxis() { SelectedStopCalls++; return SelectedStopTask; }
-        internal async Task Jog(int axisNumber, bool start, double speed, CancellationToken token)
+        internal Task StopAxis(int axisNumber)
+        {
+            SelectedStopCalls++;
+            LastSelectedStopAxis = axisNumber;
+            return SelectedStopTask;
+        }
+        public Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken token)
+        {
+            JogConfirmationCalls++;
+            LastJogConfirmation = (axisNumber, positive);
+            return JogStopConfirmations.TryGetValue(LastJogConfirmation, out var confirmation)
+                ? confirmation.WaitAsync(token) : Task.CompletedTask;
+        }
+        internal async Task Jog(int axisNumber, bool positive, bool start, double speed, CancellationToken token)
         {
             if (start)
             {
@@ -394,6 +504,8 @@ namespace Page_switching
             else
             {
                 JogStops++;
+                LastJogStop = (axisNumber, positive);
+                await JogStopWrite.WaitAsync(token);
             }
             LastJogAxis = axisNumber;
             LastJogSpeed = speed;
@@ -415,8 +527,8 @@ namespace Page_switching
         public AxisSnapshot Snapshot { get; }
         public bool CanControl => _service.CanControlAll;
         public Task HomeAsync(CancellationToken token) => _service.AcceptCommand();
-        public Task StopAsync(CancellationToken token) => _service.StopAxis();
-        public Task JogAsync(bool positive, bool start, double speed, CancellationToken token) => _service.Jog(AxisNumber, start, speed, token);
+        public Task StopAsync(CancellationToken token) => _service.StopAxis(AxisNumber);
+        public Task JogAsync(bool positive, bool start, double speed, CancellationToken token) => _service.Jog(AxisNumber, positive, start, speed, token);
     }
 
     internal static class OperationJournal

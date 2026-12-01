@@ -352,13 +352,19 @@ namespace Page_switching
             _controlAuthorityPage?.CancelRequests();
             _diagnosticsPage?.CancelRequests();
             _databasePage?.CancelRequests();
-            _manualPage?.Dispose();
             _shutdownTask = CleanupServicesAsync();
             return _shutdownTask;
         }
 
         private async Task CleanupServicesAsync()
         {
+            // 窗口关闭前也要清除原轴点动方向，确认结束后才释放手动页和 ADS。
+            if (_manualPage is not null && !_manualPage.IsDisposed)
+            {
+                await _manualPage.FinishJogOnCloseAsync();
+                _manualPage.Dispose();
+            }
+
             async Task DisposeMonitorAsync()
             {
                 if (_monitorService is not null) await _monitorService.DisposeAsync().ConfigureAwait(false);

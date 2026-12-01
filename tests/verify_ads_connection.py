@@ -1,4 +1,4 @@
-"""链接实际轴连接源码，用离线 ADS 替身检查首次连接重试与客户端清理。"""
+"""链接实际轴服务源码，用离线 ADS 替身检查连接和点动停稳确认。"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,12 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AdsConnectionChecks(unittest.TestCase):
-    def test_actual_connection_lifecycle(self):
+    def test_actual_connection_and_jog_stop_confirmation(self):
         with tempfile.TemporaryDirectory(prefix="PageSwitching_AdsConnection_") as directory:
             folder = Path(directory)
             links = "".join(
                 f'<Compile Include="{escape(str(ROOT / name))}" />'
-                for name in ("Axis/AxisService.cs", "Infrastructure/AdsDiagnostics.cs")
+                for name in (
+                    "Axis/AxisService.cs", "Axis/ManualControl/AxisService.Manual.cs",
+                    "Axis/Feedback/AxisSnapshot.cs", "Axis/Feedback/MachineMonitorSnapshot.cs",
+                    "Axis/Feedback/PlcMachineMonitor.cs", "Infrastructure/AdsDiagnostics.cs",
+                )
             )
             (folder / "Probe.csproj").write_text(
                 '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
