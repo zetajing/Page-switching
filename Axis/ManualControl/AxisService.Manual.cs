@@ -6,6 +6,9 @@ namespace Page_switching;
 // 手动控制：只提交使能、复位、回零、停止和点动命令；执行结果由反馈读取。
 public sealed partial class AxisService
 {
+    // 保留手动页原有速度上限；各轴还受 PLC 实际配置约束。
+    public const int ManualJogSpeedCeiling = 180;
+
     public bool CanControlAll
     {
         get
@@ -160,6 +163,33 @@ public sealed partial class AxisService
         return PulseAxisAsync(axisNumber, _options.AxisSymbols[axisNumber - 1].StopCommand, cancellationToken);
     }
 
+    // 输入框按选中轴取限值；读取设备参数无需占有控制权。
+    public async Task<double> ReadJogSpeedLimitAsync(int axisNumber, CancellationToken token)
+    {
+        ThrowIfDisposed();
+        ValidateAxisNumber(axisNumber);
+        await _operationGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+            return await ReadJogSpeedLimitAsync(client, axisNumber, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    // 调用方已取得 ADS 门锁，只读本轴速度；PLC 使用相同的有效参数范围。
+    private static async Task<double> ReadJogSpeedLimitAsync(AdsClient client, int axisNumber, CancellationToken token)
+    {
+        var symbol = $"GVL_motion.aConfig[{axisNumber}].lrMaxVelocity";
+        var limit = await client.ReadAnyAsync<double>(symbol, cancellationToken: token).ConfigureAwait(false);
+        if (!(limit > 0 && limit < 1.0E12))
+            throw new InvalidDataException($"轴 {axisNumber} 的点动速度上限无效，请检查 {symbol}。");
+        return Math.Min(ManualJogSpeedCeiling, limit);
+    }
+
     // 写入点动速度和方向变量；按下时写 true，松开时写 false。
     public async Task JogAsync(
         int axisNumber,
@@ -173,7 +203,7 @@ public sealed partial class AxisService
 
         var map = _options.AxisSymbols[axisNumber - 1];
         var commandSymbol = positive ? map.JogPositiveCommand : map.JogNegativeCommand;
-        if (string.IsNullOrWhiteSpace(commandSymbol) || string.IsNullOrWhiteSpace(map.JogSpeedCommand))
+        if (string.IsNullOrWhiteSpace(commandSymbol) || (start && string.IsNullOrWhiteSpace(map.JogSpeedCommand)))
         {
             throw new InvalidOperationException($"轴 {axisNumber} 尚未完整配置 ADS 点动速度和方向符号。");
         }
@@ -189,11 +219,22 @@ public sealed partial class AxisService
                 {
                     throw new InvalidOperationException("造波会话进行中，禁止点动。");
                 }
+                double magnitude = Math.Abs(speed);
+                if (!double.IsFinite(magnitude) || magnitude == 0)
+                    throw new InvalidOperationException($"轴 {axisNumber} 的点动速度必须是大于零的有限幅值。");
+
+                // 按下时重新取限值，防止输入框仍显示旧配置。松开仅清方向，无需读参。
+                double limit = await ReadJogSpeedLimitAsync(client, axisNumber, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (magnitude > limit)
+                    throw new InvalidOperationException($"轴 {axisNumber} 的点动速度 {magnitude} 超过当前上限 {limit}。");
+                RequireControlAuthority();
                 await client.WriteAsync(
-                    new WriteRequest(client.DeviceId, map.JogSpeedCommand, DataType.Double, Math.Abs(speed)),
+                    new WriteRequest(client.DeviceId, map.JogSpeedCommand, DataType.Double, magnitude),
                     cancellationToken).ConfigureAwait(false);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             await client.WriteAsync(
                 new WriteRequest(client.DeviceId, commandSymbol, DataType.Bool, start),
                 cancellationToken).ConfigureAwait(false);

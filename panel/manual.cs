@@ -18,8 +18,13 @@ namespace Page_switching
         private long _stopRequestVersion;
         private bool _jogActive;
         private bool _jogPositive;
+        private bool _jogStartFailed;
         private Axis? _jogAxis;
         private long _jogRequestVersion;
+        private CancellationTokenSource? _pendingJogStart;
+        private decimal? _jogSpeedLimit;
+        private long _nextJogLimitRead;
+        private int _jogLimitVersion;
 
         // 供设计器使用；自行创建并管理轴服务。
         public Manual()
@@ -98,6 +103,7 @@ namespace Page_switching
             {
                 _refreshTimer.Stop();
                 _ = StopActiveJogAsync();
+                InvalidateJogSpeedLimit();
                 return;
             }
 
@@ -131,6 +137,8 @@ namespace Page_switching
                 }
 
                 UpdateAxisOverview(snapshots);
+                await RefreshJogSpeedLimitAsync();
+                if (IsDisposed) return;
                 UpdateConnectionState();
             }
             catch (OperationCanceledException)
@@ -219,8 +227,9 @@ namespace Page_switching
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
 
             bool canControlAxis = axis.CanControl;
-            SetCommandButtonEnabled(jogNegativeButton, canControlAxis);
-            SetCommandButtonEnabled(jogPositiveButton, canControlAxis);
+            bool canJog = canControlAxis && _jogSpeedLimit.HasValue;
+            SetCommandButtonEnabled(jogNegativeButton, canJog);
+            SetCommandButtonEnabled(jogPositiveButton, canJog);
             SetCommandButtonEnabled(homeSelectedButton, canControlAxis);
             SetCommandButtonEnabled(stopSelectedButton, canControlAxis);
         }
@@ -228,6 +237,7 @@ namespace Page_switching
         // 更新 ADS 连接文字、颜色和所有控制按钮状态。
         private void UpdateConnectionState()
         {
+            if (!_axisService.IsConnected) InvalidateJogSpeedLimit();
             connectionStateLabel.Text = _axisService.ConnectionStateText;
             connectionStateLabel.ForeColor = _axisService.IsConnected && string.IsNullOrWhiteSpace(_axisService.LastError)
                 ? UiPalette.Success
@@ -254,7 +264,57 @@ namespace Page_switching
         // 切换轴选择后刷新所选轴的详细信息。
         private void AxisSelector_SelectedIndexChanged(object? sender, EventArgs e)
         {
+            // 先清原轴方向，再禁用按钮等待读取所选轴上限。
+            _ = StopActiveJogAsync();
+            InvalidateJogSpeedLimit();
             UpdateSelectedAxisDetails();
+        }
+
+        // 切轴或断线后先清除旧上限，等该轴自己的 PLC 参数读回再允许点动。
+        private void InvalidateJogSpeedLimit()
+        {
+            _jogLimitVersion++;
+            _nextJogLimitRead = 0;
+            _jogSpeedLimit = null;
+            jogSpeedInput.Enabled = false;
+            jogSpeedCaptionLabel.Text = "点动速度（等待上限）";
+        }
+
+        private async Task RefreshJogSpeedLimitAsync()
+        {
+            if (!_axisService.IsConnected || _jogActive || _stopRequestsInProgress > 0 ||
+                Environment.TickCount64 < _nextJogLimitRead) return;
+
+            // 普通轴反馈频繁刷新，速度上限每 5 秒更新一次；按下点动时服务会再次核对。
+            _nextJogLimitRead = Environment.TickCount64 + 5000;
+            int version = _jogLimitVersion;
+            decimal? maximum = null;
+            string caption;
+            try
+            {
+                double limit = await _axisService.ReadJogSpeedLimitAsync(SelectedAxis.AxisNumber, _lifetimeCancellation.Token);
+                if (limit >= 1 && double.IsFinite(limit))
+                {
+                    // 输入框保留一位小数，向下取到可输入的最大值。
+                    decimal uiLimit = (decimal)Math.Min(limit, AxisService.ManualJogSpeedCeiling);
+                    decimal rounded = decimal.Floor(uiLimit * 10M) / 10M;
+                    maximum = (double)rounded <= limit ? rounded : rounded - 0.1M;
+                }
+                caption = maximum.HasValue ? $"点动速度（上限 {maximum:0.0}）" : "点动速度（上限低于 1）";
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                caption = "点动速度（上限读取失败）";
+            }
+            if (IsDisposed || version != _jogLimitVersion || !_axisService.IsConnected) return;
+            _jogSpeedLimit = maximum;
+            jogSpeedCaptionLabel.Text = caption;
+            jogSpeedInput.Enabled = maximum.HasValue;
+            if (maximum.HasValue)
+            {
+                jogSpeedInput.Maximum = maximum.Value;
+                if (jogSpeedInput.Value > maximum.Value) jogSpeedInput.Value = maximum.Value;
+            }
         }
 
         // 点击后将四根轴的使能变量全部写为 true。
@@ -332,16 +392,19 @@ namespace Page_switching
         // 写入点动速度和方向启动信号。
         private async Task StartJogAsync(bool positive)
         {
-            if (_jogActive || _commandInProgress || _stopRequestsInProgress > 0 || IsDisposed)
+            if (_jogActive || _commandInProgress || _stopRequestsInProgress > 0 || IsDisposed || !_jogSpeedLimit.HasValue)
             {
                 return;
             }
 
             // 保存按下时的轴对象，后续切换选择框也只清零这根轴。
             Axis axis = SelectedAxis;
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+            _pendingJogStart = request;
             _jogAxis = axis;
             _jogPositive = positive;
             _jogActive = true;
+            _jogStartFailed = false;
             // 保存点动开始时的停止序号；旧点动结果不能覆盖之后的停止提示。
             long stopRequestVersion = _stopRequestVersion;
             _jogRequestVersion = stopRequestVersion;
@@ -353,24 +416,28 @@ namespace Page_switching
                     positive,
                     true,
                     decimal.ToDouble(jogSpeedInput.Value),
-                    _lifetimeCancellation.Token);
-                if (CanUpdateCommandStatus(stopRequestVersion))
+                    request.Token);
+                if (!request.IsCancellationRequested && CanUpdateCommandStatus(stopRequestVersion))
                 {
                     ShowCommandResult($"轴 {axis.AxisNumber} {(positive ? "正向" : "负向")}点动请求已发送");
                 }
             }
             catch (OperationCanceledException)
             {
-                // 页面释放时取消请求，异常不能逃出鼠标事件。
-                _jogActive = false;
+                // 松手可能发生在读取速度上限期间，清方向由 StopActiveJogAsync 负责。
             }
             catch (Exception ex)
             {
-                _jogActive = false;
-                if (CanUpdateCommandStatus(stopRequestVersion))
+                if (!request.IsCancellationRequested && CanUpdateCommandStatus(stopRequestVersion))
                 {
+                    _jogStartFailed = true;
+                    _nextJogLimitRead = 0;
                     ShowCommandResult("点动失败：" + ex.Message);
                 }
+            }
+            finally
+            {
+                if (ReferenceEquals(_pendingJogStart, request)) _pendingJogStart = null;
             }
         }
 
@@ -384,6 +451,8 @@ namespace Page_switching
 
             Axis axis = _jogAxis;
             var positive = _jogPositive;
+            bool startFailed = _jogStartFailed;
+            _pendingJogStart?.Cancel();
             _jogActive = false;
             _jogAxis = null;
             // 松开或隐藏页面后的清零仍属于原点动，不能覆盖之后接受的停止请求。
@@ -393,9 +462,10 @@ namespace Page_switching
                 await axis.JogAsync(
                     positive,
                     false,
-                    decimal.ToDouble(jogSpeedInput.Value),
+                    0,
                     _lifetimeCancellation.Token);
-                if (CanUpdateCommandStatus(stopRequestVersion))
+                // 松手仍清零，成功清零不覆盖本次启动失败的原因。
+                if (!startFailed && CanUpdateCommandStatus(stopRequestVersion))
                 {
                     ShowCommandResult($"轴 {axis.AxisNumber} 停止点动请求已发送");
                 }
@@ -474,6 +544,7 @@ namespace Page_switching
             }
 
             _stopRequestsInProgress++;
+            _pendingJogStart?.Cancel();
             // 每次停止先递增序号，再保存本次序号，避免旧任务覆盖新的停止结果。
             _stopRequestVersion++;
             long stopRequestVersion = _stopRequestVersion;

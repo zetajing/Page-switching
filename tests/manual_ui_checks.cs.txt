@@ -29,6 +29,11 @@ internal static class Program
         form.Show();
         Application.DoEvents();
         Field<System.Windows.Forms.Timer>(page, "_refreshTimer").Stop();
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        var speedInput = Field<AntdUI.InputNumber>(page, "jogSpeedInput");
+        var speedCaption = Field<AntdUI.Label>(page, "jogSpeedCaptionLabel");
+        Check(speedInput.Maximum == 180M && speedCaption.Text?.Contains("180") == true,
+            "显示轴 1 的点动上限并保留原有手动速度范围。");
         Check(Field<AntdUI.Label>(page, "overviewGroupCaption").Text == "四轴位置总览", "手动页标题不附加刻度说明。");
         for (int axis = 1; axis <= 4; axis++)
         {
@@ -130,13 +135,73 @@ internal static class Program
         }
         Check(changes.Values.All(count => count == 0), "命令和停止往返不能触发其他按钮 Enabled 变更。");
 
-        // 松开时必须清按下时保存的轴，而不是后来选择的另一根轴。
+        // 轴 2 的上限读取故意延迟，检查切轴后不沿用轴 1 的允许速度。
+        var selector = Field<AntdUI.Select>(page, "axisSelector");
+        var axis2Limit = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.JogLimits[2] = axis2Limit.Task;
+        speedInput.Value = 20M;
         Pump((Task)Invoke(page, "StartJogAsync", true)!);
         Check(service.JogStarts == 1 && Field<bool>(page, "_jogActive"), "空闲时应允许按下点动。");
-        Field<AntdUI.Select>(page, "axisSelector").SelectedIndex = 1;
+        Check(service.LastJogSpeed == 20, "轴 1 按照页面显示的速度点动。");
+        selector.SelectedIndex = 1;
+        Check(!buttons["jogPositiveButton"].Enabled && !buttons["jogNegativeButton"].Enabled,
+            "轴 2 未读到上限时，两方向点动都不可用。");
+        Check(service.LastJogAxis == 1 && service.JogStops == 1, "切轴时在禁用点动按钮前清除原轴方向。");
         Pump((Task)Invoke(page, "StopActiveJogAsync")!);
-        Check(service.LastJogAxis == 1 && service.JogStops == 1, "切换选轴后，松开仍须清原点动轴。");
+        Check(service.LastJogAxis == 1 && service.JogStops == 1, "切换选轴后的 MouseUp 不重复提交停止。");
         Check(!Field<bool>(page, "_jogActive"), "点动松开后必须清理本次活动状态。");
+        var refresh = (Task)Invoke(page, "RefreshValuesAsync")!;
+        axis2Limit.SetResult(2.05);
+        Pump(refresh);
+        PumpUntil(() => buttons["jogPositiveButton"].Enabled);
+        Check(speedInput.Maximum == 2.0M && speedInput.Value == 2.0M && speedCaption.Text?.Contains("2") == true,
+            "轴 2 的 2.05 上限向下取到可输入的 2.0，原先的大速度同时收回。");
+        Pump((Task)Invoke(page, "StartJogAsync", false)!);
+        Check(service.LastJogAxis == 2 && service.LastJogSpeed == 2 && service.JogStarts == 2,
+            "轴 2 以实际显示的新速度点动。");
+        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+
+        // 低于输入框最小值的上限只禁止点动，停止、回原和复位继续遵循原有权限。
+        selector.SelectedIndex = 2;
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(!buttons["jogNegativeButton"].Enabled && !buttons["jogPositiveButton"].Enabled
+            && buttons["stopSelectedButton"].Enabled && buttons["homeSelectedButton"].Enabled
+            && buttons["resetAlarmButton"].Enabled, "轴 3 没有可输入速度时，其他操作仍然可用。");
+        Pump((Task)Invoke(page, "StartJogAsync", true)!);
+        Check(service.JogStarts == 2, "无可输入速度时，页面事件也不能提交点动。");
+
+        // 即使旧轴的上限最后才读到，也不能提前开放当前轴的点动。
+        var axis4Limit = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.JogLimits[4] = axis4Limit.Task;
+        selector.SelectedIndex = 3;
+        var lateLimit = (Task)Invoke(page, "RefreshValuesAsync")!;
+        Check(!lateLimit.IsCompleted, "轴 4 的速度上限正在等待响应。");
+        selector.SelectedIndex = 0;
+        axis4Limit.SetResult(25);
+        Pump(lateLimit);
+        Check(!speedInput.Enabled && !buttons["jogPositiveButton"].Enabled, "旧轴读回不能覆盖新轴的等待状态。");
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(buttons["jogPositiveButton"].Enabled && speedInput.Maximum == 180M, "切回轴 1 后重新应用其上限。");
+
+        // 按下后的二次核对尚未返回时松手，方向必须清原轴，迟到的核对也不能再启动。
+        var pendingStart = Pending();
+        service.JogStartLimitRead = pendingStart.Task;
+        var lateStart = (Task)Invoke(page, "StartJogAsync", true)!;
+        Check(!lateStart.IsCompleted, "点动启动正等待真实服务中的最后一次限速校验。");
+        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+        Check(service.JogStops == 3 && service.LastJogAxis == 1, "等待限速校验时松手也要清原轴。");
+        pendingStart.SetResult();
+        Pump(lateStart);
+        Check(service.JogStarts == 2 && Field<AntdUI.Label>(page, "helperLabel").Text == "轴 1 停止点动请求已发送",
+            "松手后迟到的校验不能重新发方向或覆盖停止提示。");
+        // 拒绝启动的原始原因应留在页面。松手仍清方向，避免掩盖现场排查需要的原因。
+        service.JogStartLimitRead = Task.FromException(new InvalidOperationException("轴 1 点动上限已降低"));
+        Pump((Task)Invoke(page, "StartJogAsync", false)!);
+        Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+        Check(service.JogStarts == 2 && service.JogStops == 4
+            && Field<AntdUI.Label>(page, "helperLabel").Text?.Contains("轴 1 点动上限已降低") == true,
+            "被拒的点动在松手清方向后仍保留本次失败原因。");
+        service.JogStartLimitRead = Task.CompletedTask;
 
         // 异常与取消都必须进入 finally，恢复同一个触发按钮。
         var error = Pending();
@@ -233,6 +298,7 @@ namespace Page_switching
 
     public sealed class AxisService : IDisposable
     {
+        public const int ManualJogSpeedCeiling = 180;
         private readonly Axis[] _axes;
         public AxisService(AxisServiceOptions options) => _axes = Enumerable.Range(1, 4).Select(number => new Axis(this, number)).ToArray();
         public bool IsConnected { get; set; } = true;
@@ -248,6 +314,14 @@ namespace Page_switching
         public int JogStarts { get; private set; }
         public int JogStops { get; private set; }
         public int LastJogAxis { get; private set; }
+        public double LastJogSpeed { get; private set; }
+        public Dictionary<int, Task<double>> JogLimits { get; } = new()
+        {
+            [1] = Task.FromResult(180.0), [2] = Task.FromResult(2.05),
+            [3] = Task.FromResult(0.95), [4] = Task.FromResult(25.0)
+        };
+        public Task<double> ReadJogSpeedLimitAsync(int axisNumber, CancellationToken token) => JogLimits[axisNumber];
+        public Task JogStartLimitRead { get; set; } = Task.CompletedTask;
         public int SelectedStopCalls { get; private set; }
         public int AllStopCalls { get; private set; }
         public int ReadCalls { get; private set; }
@@ -267,11 +341,20 @@ namespace Page_switching
         internal Task AcceptCommand() { CommandCalls++; return CommandTask; }
         public Task StopAllAsync(CancellationToken token) { AllStopCalls++; return AllStopTask; }
         internal Task StopAxis() { SelectedStopCalls++; return SelectedStopTask; }
-        internal Task Jog(int axisNumber, bool start)
+        internal async Task Jog(int axisNumber, bool start, double speed, CancellationToken token)
         {
+            if (start)
+            {
+                await JogStartLimitRead;
+                token.ThrowIfCancellationRequested();
+                JogStarts++;
+            }
+            else
+            {
+                JogStops++;
+            }
             LastJogAxis = axisNumber;
-            if (start) JogStarts++; else JogStops++;
-            return Task.CompletedTask;
+            LastJogSpeed = speed;
         }
         public void Dispose() { }
     }
@@ -291,7 +374,7 @@ namespace Page_switching
         public bool CanControl => _service.CanControlAll;
         public Task HomeAsync(CancellationToken token) => _service.AcceptCommand();
         public Task StopAsync(CancellationToken token) => _service.StopAxis();
-        public Task JogAsync(bool positive, bool start, double speed, CancellationToken token) => _service.Jog(AxisNumber, start);
+        public Task JogAsync(bool positive, bool start, double speed, CancellationToken token) => _service.Jog(AxisNumber, start, speed, token);
     }
 
     internal static class OperationJournal

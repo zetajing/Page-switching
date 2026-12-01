@@ -34,11 +34,74 @@ internal static class Program
             JogSpeedCommand = $"GVL_control.aStation[1].aAxis[{i}].lrJogSpeed"
         }).ToArray()
     };
+    // 使用真实服务和选中轴的邮箱，核对限速、取消与松手时的 ADS 调用。
+    static async Task CheckManualJogLimitsAsync()
+    {
+        var model = AdsClient.Model = new FakePlc();
+        model.AxisLimits[1][2] = 12.5;
+        using var service = NewService(Options());
+        await service.ConnectAsync(CancellationToken.None);
+        await Until(() => service.HasControlAuthority);
+        var token = CancellationToken.None;
+        Check(await service.ReadJogSpeedLimitAsync(1, token) == 180, "manual ceiling applies to higher PLC limit");
+        Check(await service.ReadJogSpeedLimitAsync(2, token) == 12.5, "read selected axis's lower PLC limit");
+
+        await service.JogAsync(2, false, true, -12.5, token);
+        const string mailbox = "GVL_control.aStation[1].aAxis[2].";
+        Check(model.JogWriteCalls.Count == 2
+            && model.JogWriteCalls[0].Address == mailbox + "lrJogSpeed" && Equals(model.JogWriteCalls[0].Value, 12.5)
+            && model.JogWriteCalls[1].Address == mailbox + "jogf" && Equals(model.JogWriteCalls[1].Value, true),
+            "speed magnitude at the exact limit is written before the selected direction");
+
+        model.JogWriteCalls.Clear();
+        await Reject(() => service.JogAsync(1, true, true, 181, token), "manual ceiling exceeded");
+        model.AxisLimits[1][2] = 10;
+        var tooFast = await Reject(() => service.JogAsync(2, true, true, 12.5, token), "PLC limit lowered since display");
+        Check(tooFast.Message.Contains("轴 2") && tooFast.Message.Contains("10"), "operator sees axis and current limit");
+        foreach (double speed in new[] { 0, double.NaN, double.PositiveInfinity })
+            await Reject(() => service.JogAsync(2, true, true, speed, token), "invalid requested speed");
+        foreach (double invalid in new[] { 0, -1, 1.0E12, double.NaN, double.PositiveInfinity })
+        {
+            model.AxisLimits[1][2] = invalid;
+            await Reject(() => service.JogAsync(2, true, true, 1, token), "invalid PLC speed limit");
+        }
+        model.AxisLimits[1][2] = 10;
+        model.InvalidConfigRead = true;
+        await Reject(() => service.JogAsync(2, true, true, 1, token), "PLC limit unavailable");
+        Check(model.JogWriteCalls.Count == 0, "rejected starts do not attempt any ADS writes");
+
+        // 读参失败时松手仍能清旧方向，不写速度，不再读取限值。
+        int reads = model.JogLimitReads;
+        await service.JogAsync(2, false, false, double.NaN, token);
+        Check(model.JogLimitReads == reads && model.JogWriteCalls.Count == 1
+            && model.JogWriteCalls[0].Address == mailbox + "jogf" && Equals(model.JogWriteCalls[0].Value, false),
+            "release clears direction even with invalid speed and unreadable limit");
+        model.JogWriteCalls.Clear();
+        model.InvalidConfigRead = false;
+
+        using var cancelAfterRead = new CancellationTokenSource();
+        model.CancelAfterJogLimitRead = cancelAfterRead;
+        var cancelled = await Reject(() => service.JogAsync(2, true, true, 1, cancelAfterRead.Token),
+            "mouse released while reading the limit");
+        Check(cancelled is OperationCanceledException && model.JogWriteCalls.Count == 0,
+            "cancellation after limit read prevents even attempting a speed write");
+        model.CancelAfterJogLimitRead = null;
+
+        using var cancelAfterSpeed = new CancellationTokenSource();
+        model.CancelAfterJogSpeedWrite = cancelAfterSpeed;
+        cancelled = await Reject(() => service.JogAsync(2, true, true, 1, cancelAfterSpeed.Token),
+            "mouse released after submitting speed");
+        Check(cancelled is OperationCanceledException && model.JogWriteCalls.Count == 1
+            && model.JogWriteCalls[0].Address == mailbox + "lrJogSpeed",
+            "cancellation after speed prevents even attempting to set a direction");
+    }
+
     static async Task Main()
     {
         var temp = Path.GetTempFileName();
         try
         {
+            await CheckManualJogLimitsAsync();
             string FileText(int count = 4, string dt = "0.002", string header = "OldSignal", string? data = null)
                 => header + "\n" + count + "\n" + dt + "\n1\n1\n1\n0\n0\n0\n" + (data ?? "1,999\n1,999\n2,999\n2,999\n");
             File.WriteAllText(temp, FileText());
@@ -139,6 +202,8 @@ internal static class Program
                 AdsClient.Model.Frame.Axis1.ActualPosition = 12.5;
                 var snapshots = await service.ReadSnapshotAsync(CancellationToken.None);
                 Check(!service.HasControlAuthority && snapshots[0].ActualPosition == 12.5, "read without authority");
+                Check(await service.ReadJogSpeedLimitAsync(1, CancellationToken.None) == 180,
+                    "an observer can read the effective jog limit without a motion write");
                 var diagnostic = await service.ReadDiagnosticsAsync(CancellationToken.None);
                 Check(!service.HasControlAuthority && diagnostic.Limits!.Length == 4, "read all parameters without authority");
                 Check(diagnostic.Frame.Axis1.ActualPosition == 12.5 && diagnostic.Limits![0].MinPosition == -200,
@@ -557,8 +622,12 @@ namespace InduLink.Protocols.Ads
         public Task DisconnectAsync(CancellationToken token) { IsConnected = false; return Task.CompletedTask; }
         public Task WriteAsync(WriteRequest request, CancellationToken token)
         {
+            // 先记录调用再检查 token，可区分服务主动停止提交与 ADS 拒绝已取消的写入。
+            if (request.Address.EndsWith(".lrJogSpeed") || request.Address.EndsWith(".jogz") || request.Address.EndsWith(".jogf"))
+                Model.JogWriteCalls.Add(request);
             token.ThrowIfCancellationRequested();
             lock (Model) Model.Write(request);
+            if (request.Address.EndsWith(".lrJogSpeed")) Model.CancelAfterJogSpeedWrite?.Cancel();
             return Task.CompletedTask;
         }
         public async Task WriteManyAsync(IReadOnlyCollection<WriteRequest> requests, CancellationToken token)
@@ -578,6 +647,18 @@ namespace InduLink.Protocols.Ads
         public Task<T> ReadAnyAsync<T>(string symbol, int[]? args = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (typeof(T) == typeof(double))
+            {
+                Model.JogLimitReads++;
+                if (Model.InvalidConfigRead) throw new InvalidDataException("模拟点动上限读取失败");
+                for (int axis = 1; axis <= 4; axis++)
+                {
+                    if (symbol != $"GVL_motion.aConfig[{axis}].lrMaxVelocity") continue;
+                    Model.CancelAfterJogLimitRead?.Cancel();
+                    return Task.FromResult((T)(object)Model.AxisLimits[axis - 1][2]);
+                }
+                throw new InvalidDataException("未知的单轴参数符号：" + symbol);
+            }
             if (Model.FailFrameRead) throw new InvalidOperationException("模拟监控读取失败");
             lock (Model) return Task.FromResult((T)(object)Model.Read());
         }
@@ -606,6 +687,9 @@ namespace InduLink.Protocols.Ads
         public string? FailWriteSymbol;
         public bool FailFrameRead;
         public bool InvalidConfigRead;
+        public int JogLimitReads;
+        public readonly List<WriteRequest> JogWriteCalls = new();
+        public CancellationTokenSource? CancelAfterJogLimitRead, CancelAfterJogSpeedWrite;
         public bool ChangeConfigOnHome;
         public double[][] AxisLimits = Enumerable.Range(1, 4).Select(_ => new[] { -200d, 200, 1000, 1e6, 1000, 10, 10 }).ToArray();
         public int PointMetadataWrites, ClearWrites;
