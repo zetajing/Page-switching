@@ -26,14 +26,18 @@
 
 查参数时直接打开 `GVL_motion.aConfig[轴号]`。手动轴块和参数校验函数按只读引用使用这份配置。现有轨迹块在启动时锁存参数，便于让一次运行和停车使用同一套数值。
 
-遇到手动请求没有执行，可以按下表从上到下观察。以轴 1 为例。
+### 手动按键没反应时先看这里
 
-| 想确认什么 | 在线观察位置 |
+在 TwinCAT 中只观察变量值。下表以「拖车本地站操作轴 1」为例，造波控制室看 `aStation[1]`，远程操作室看 `aStation[3]`。先找到第一处与预期不符的位置，再进入对应程序。
+
+| 看哪里 | 怎样判断 |
 | --- | --- |
-| 当前哪个站有权发命令，是否出现 NC I/O 无效 | `GVL_control.nOwner`、`GVL_control.xCanCommand`、`GVL_control.xFeedbackInvalid` |
-| 授权站的使能请求是否已转交 | 先看本站邮箱的 `aAxis[1].xStart`，再看 `GVL_axis.Axis1.xStart` |
-| 单轴块是否请求停车或禁止手动动作 | `MAIN.fbAxis1.xStopRequest`、`MAIN.fbAxis1.xManual` |
-| 轴实际是否使能 | `GVL_axis.Axis1.xEnabled`，上位机读 `GVL_HMI.stMonitor.Axis1.xEnabled` |
+| **1. 控制权** `GVL_control.nOwner`、`GVL_control.xCanCommand` | 应看到 `nOwner=2`、`xCanCommand=TRUE`。若不满足，先看 `GVL_control.aStation[2].xOnline` 和同序号的 `nResult`，确认是站点失联、交接锁定还是其他站持有。 |
+| **2. 请求到没到** `GVL_control.aStation[2].aAxis[1]`、`GVL_axis.Axis1` | 对比同名请求。使能看 `xStart`，点动看 `jogz` / `jogf`，回原看 `gohome`。邮箱有值而轴区没有时，看 `MAIN.nManualStation` 是否等于 2。交接扫描中它为 0。 |
+| **3. 轴为什么没执行** `MAIN.fbAxis1` | 使能先看 `xPermit` 和 `GVL_sy.axis[1].Status.IoDataInvalid`。使能后无法点动，先看 `xStopRequest`、`xConfigValid`、`GVL_motion.xBusy`。`xManual=TRUE` 后仍不点动，再看 `xJogArmed` 和 `xJogSpeedValid`，以及两方向是否同时按下。 |
+| **4. 执行结果** `GVL_axis.Axis1` | `xEnabled` 是实际使能，`xMotorRun` 是实际运动，`xHomed` 是回原反馈。`xError=TRUE` 时记下 `udiErrorId`。若 PLC 反馈正确而软件显示不对，再查 `GVL_HMI.stMonitor.Axis1` 和监控心跳。 |
+
+`xJogArmed` 在停车或轨迹占用后需要两方向按钮都松开才会重新允许点动。点动速度和轴参数可同时观察 `GVL_axis.Axis1.lrJogSpeed` 和 `GVL_motion.aConfig[1].lrMaxVelocity`。
 
 收段、拼表与轨迹执行仍在 `FB_FourAxisTrajectory` 内。整表数值预检已迁移到上位机 `WavePointValidator.Validate`；PLC 状态 10 仅检查配置和轴就绪，`F_TrajectoryPoint` 用于运行送点。
 
@@ -192,9 +196,7 @@ PC 使用 ADS 原始块写入时，先解析 aUpload 的实际 IndexGroup/IndexO
 
 ## switch 配套接口
 
-本工程补充 `GVL_HMI` 与 `FB_HmiFeedback`，MAIN 在四个基础轴块之后发布五项机器状态和扩展轨迹诊断。`udiWaveFaultCode` 为 UINT，心跳为 UDINT；Owner/Mode 由 `FB_ControlAuthority` 仲裁后经 `GVL_pc` 发布，运行中拒绝控制权交接。
-
-上位机使用 `GVL_axis.Axis1..4`，使能反馈读 `xEnabled`，正向点动写 `jogz`，负向点动写 `jogf`。本次只对接现有手动控制和只读监控，自动造波页面保持原行为。
+上位机命令写入各站自己的 `GVL_control.aStation[站号].aAxis[轴号]`。`MAIN` 在四个基础轴块之后发布 `GVL_HMI.stMonitor`。例如正向点动使用邮箱的 `jogz`，界面使能状态读取监控帧中的 `xEnabled`。完整布局见[上位机监控接口](../../docs/PlcMonitoringContract.md)。
 
 独立 PLC 编辑目录没有 Git 仓库；可审查源码副本同步到 `switch/PLC/TwinCAT_NB`，与上位机配置一同版本管理。后续外部目录的修改需同步副本。详见 switch 仓库的 `docs/TwinCAT_NB_Integration.md`。
 
@@ -208,10 +210,10 @@ PC 使用 ADS 原始块写入时，先解析 aUpload 的实际 IndexGroup/IndexO
 
 ## 整块监控接口
 
-`GVL_HMI.stMonitor` 为 `ST_MachineMonitor`，版本 3 / 148 字节，按 1 字节对齐；嵌套四个 `ST_AxisMonitor`（每轴 22 字节）。FB_HmiFeedback 在四轴块执行后集中发布，全局心跳保持约 500 ms 递增。上位机通过 AdsMonitorSnapshot 配置一次读取，失败时整帧不可用，布局版本不符时提示更新 PLC。旧五项独立监控变量和 GVL_pc 兼容层已删除，保留完整故障码及轨迹诊断；控制命令仍进入授权站邮箱。整块读不保证跨任务原子快照，未部署前不能报告实测提速。
+`GVL_HMI.stMonitor` 为 `ST_MachineMonitor`，版本 4 / 164 字节，按 1 字节对齐；嵌套四个 `ST_AxisMonitor`（每轴 22 字节）。FB_HmiFeedback 在四轴块执行后集中发布，全局心跳保持约 500 ms 递增。上位机通过 AdsMonitorSnapshot 配置一次读取，失败时整帧不可用，布局版本不符时提示更新 PLC。旧五项独立监控变量和 GVL_pc 兼容层已删除，保留完整故障码及轨迹诊断；控制命令仍进入授权站邮箱。整块读不保证跨任务原子快照，未部署前不能报告实测提速。
 
 ## 造波页会话
 
 上位机已接入导入、分段发送、拼表确认、自动使能/必要回原、启动和停止。nCommandStation 必须等于有效 Owner，nUploadStation 为 PLC 锁存反馈；交接/失联使旧表失效。aStation[].xWaveSession 锁住发送和自动准备间隙，失联后忽略会话保持位。原始请求沿先消费再检查授权，避免未授权保持位在以后取得权限时自动执行。
 
-正常人工停止发布 xStopped 和页面状态 5，实际故障仍保持 Error。新增轴 xStopped 区分 MC_Stop.Done 与 Busy 释放；监控 xAxesStopped 先确认停稳，再撤停止保持位并等待 xAxesIdle。新监控结构体版本 3 / 148 字节，详细两端流程见 switch/docs/WaveOperation.md。未做在线下载或实机运动验证。
+正常人工停止发布 xStopped 和页面状态 5，实际故障仍保持 Error。新增轴 xStopped 区分 MC_Stop.Done 与 Busy 释放；监控 xAxesStopped 先确认停稳，再撤停止保持位并等待 xAxesIdle。新监控结构体版本 4 / 164 字节，详细两端流程见 switch/docs/WaveOperation.md。未做在线下载或实机运动验证。

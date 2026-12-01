@@ -26,6 +26,7 @@ class AxisEnableChecks(unittest.TestCase):
                              + following + r'\s*:=', source, re.S)[1]
 
         cls.program = StBranch('\n'.join([
+            assignment('xPermit'),
             assignment('xPositionValid'), assignment('xConfigValid'),
             re.search(r'lrStopDeceleration := 0;.*?END_IF', source, re.S)[0],
             assignment('xHoldPower'),
@@ -45,7 +46,8 @@ class AxisEnableChecks(unittest.TestCase):
                     Axis=NS(Status=NS(Moving=False, IoDataInvalid=False, Error=False,
                                       ExtSetPointGenEnabled=False), NcToPlc=NS(ActPos=0)),
                     Data=NS(xStart=True, xStop=False, reset=False),
-                    xPermit=True, xGroupBusy=False, xPositiveLimit=False, xNegativeLimit=False,
+                    GVL_motion=NS(xMotionPermit=True, xBusy=False), GVL_control=NS(xCanCommand=True),
+                    xPositiveLimit=False, xNegativeLimit=False,
                     fbPower=NS(Status=True), fbStop=NS(Busy=False, Done=False, Error=False),
                     fbJog=NS(Busy=False), fbHome=NS(Busy=False), fbReset=NS(Busy=False))
 
@@ -87,10 +89,11 @@ class AxisEnableChecks(unittest.TestCase):
         self.assertNotRegex(axis_source, r'\bConfig\.\w+\s*:=')
 
     def test_authority_permit_io_and_enable_request_still_gate_new_enable(self):
-        for condition in ('permit', 'io', 'request'):
+        for condition in ('motion_permit', 'owner_permit', 'io', 'request'):
             values = self.fixture(configured=False)
             values['fbPower'].Status = False
-            if condition == 'permit': values['xPermit'] = False
+            if condition == 'motion_permit': values['GVL_motion'].xMotionPermit = False
+            elif condition == 'owner_permit': values['GVL_control'].xCanCommand = False
             elif condition == 'io': values['Axis'].Status.IoDataInvalid = True
             else: values['Data'].xStart = False
             self.program.run(values)
@@ -128,10 +131,10 @@ class AxisEnableChecks(unittest.TestCase):
             self.program.run(values)
             self.assertTrue(values['xStopExecute'])
             self.assertEqual(values['lrStopDeceleration'], 5 if configured else 0)
-            values['xGroupBusy'] = True
+            values['GVL_motion'].xBusy = True
             self.program.run(values)
             self.assertFalse(values['xStopExecute'], '轨迹占用时仍先由组控制退出')
-            values['xGroupBusy'] = False
+            values['GVL_motion'].xBusy = False
             values['Axis'].Status.ExtSetPointGenEnabled = True
             self.program.run(values)
             self.assertFalse(values['xStopExecute'])

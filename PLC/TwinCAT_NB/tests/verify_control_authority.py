@@ -158,10 +158,16 @@ class AuthorityChecks(unittest.TestCase):
         # 执行 MAIN 的命令 Action 和实际命令门，同时验证对应轴号、切站清除和停车独立性。
         main = ET.parse(ROOT / "axis_4/POUs/MAIN.TcPOU")
         dispatch = main.findtext(".//Action[@Name='A03_ManualCommands']/Implementation/ST")
-        gate = ET.parse(ROOT / "axis_4/POUs/ManualControl_手动控制/FB_AxisCommandGate.TcPOU").findtext(".//ST")
+        gate_source = ET.parse(ROOT / "axis_4/POUs/ManualControl_手动控制/FB_AxisCommandGate.TcPOU")
+        gate = gate_source.findtext(".//ST")
         dispatch = StBranch(re.sub(r"//[^\n]*", "", dispatch))
         gate = StBranch(re.sub(r"//[^\n]*", "", gate))
         fields = ("xStart", "xStop", "jogz", "jogf", "gohome", "reset", "lrJogSpeed")
+        # 从 PLC 声明读取空命令常量，让切站和失联测试也能发现常量中的误填。
+        empty = re.search(r"EmptyCommand\s*:\s*ST_AxisCommand\s*:=\s*\((.*?)\);",
+                          gate_source.findtext(".//Declaration"), re.S)[1]
+        empty_command = NS(**{key.strip(): StBranch.value(value.strip(), {})
+                              for key, value in (item.split(":=") for item in empty.split(","))})
         stations = {station: NS(aAxis={axis: NS(xStart=True, xStop=axis == 2,
             jogz=axis == 1, jogf=axis == 2, gohome=axis == 3, reset=axis == 4,
             lrJogSpeed=station * 10.0 + axis) for axis in range(1, 5)}) for station in range(1, 4)}
@@ -169,7 +175,8 @@ class AuthorityChecks(unittest.TestCase):
         control = NS(aStation=stations)
 
         def transfer(Data, nStation, nAxis, xStop):
-            gate.run(dict(Data=Data, nStation=nStation, nAxis=nAxis, xStop=xStop, GVL_control=control))
+            gate.run(dict(Data=Data, nStation=nStation, nAxis=nAxis, xStop=xStop,
+                          EmptyCommand=empty_command, GVL_control=control))
 
         scenarios = ((1, True, False, False), (2, True, False, False), (3, True, False, True),
                      (1, True, True, False), (2, True, False, False), (2, False, False, True),
@@ -212,15 +219,17 @@ class AxisInterlockChecks(unittest.TestCase):
 
     def test_invalid_io_blocks_new_power_but_not_reset(self):
         source = ET.parse(ROOT / "axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU").findtext(".//ST")
+        permit = re.search(r"xPermit := .*?;", source, re.S)[0]
         enable = re.search(r"fbPower\(Axis := Axis,\s*Enable := (.*?),\s*Enable_Positive", source, re.S)[1]
         reset = re.search(r"fbReset\(Axis := Axis,\s*Execute := (.*?)\);", source, re.S)[1]
         manual = re.search(r"xManual := .*?;", source, re.S)[0]
-        program = StBranch("xEnable := " + enable + "; xReset := " + reset + "; " + manual)
+        program = StBranch(permit + " xEnable := " + enable + "; xReset := " + reset + "; " + manual)
         for invalid in (False, True):
-            values = dict(Data=NS(xStart=True, reset=True, xStop=False), xPermit=True,
+            values = dict(Data=NS(xStart=True, reset=True, xStop=False),
+                          GVL_motion=NS(xMotionPermit=True, xBusy=False), GVL_control=NS(xCanCommand=True),
                           xConfigValid=True, xHoldPower=False, Axis=NS(Status=NS(
                               IoDataInvalid=invalid, Moving=False, Error=False, ExtSetPointGenEnabled=False)),
-                          rtReset=NS(Q=True), xGroupBusy=False, xStopRequest=False,
+                          rtReset=NS(Q=True), xStopRequest=False,
                           fbPower=NS(Status=True), fbStop=NS(Busy=False), fbReset=NS(Busy=False))
             program.run(values)
             self.assertEqual(values["xEnable"], not invalid)

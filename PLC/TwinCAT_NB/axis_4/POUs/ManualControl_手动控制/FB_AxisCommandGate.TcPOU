@@ -13,26 +13,26 @@ VAR_IN_OUT
 END_VAR
 VAR
     Command : ST_AxisCommand; // 仅取本轴邮箱一次，速度和方向从同一份副本提取。
+END_VAR
+VAR CONSTANT
+    EmptyCommand : ST_AxisCommand := (xStart := FALSE, xStop := FALSE, jogz := FALSE,
+        jogf := FALSE, gohome := FALSE, reset := FALSE, lrJogSpeed := 0);
 END_VAR]]></Declaration>
-    <Implementation><ST><![CDATA[IF (nStation >= 1) AND (nStation <= 3) THEN
+    <Implementation><ST><![CDATA[// 有授权时取一次本站邮箱；无授权或交接时用空命令。
+IF (nStation >= 1) AND (nStation <= 3) THEN
     Command := GVL_control.aStation[nStation].aAxis[nAxis];
-    Data.xStart := Command.xStart;
-    Data.xStop := xStop OR Command.xStop;
-    Data.jogz := Command.jogz;
-    Data.jogf := Command.jogf;
-    Data.gohome := Command.gohome;
-    Data.reset := Command.reset;
-    Data.lrJogSpeed := Command.lrJogSpeed;
 ELSE
-    // 无有效站号时不读邮箱，清除上一扫描的请求，同时保留失联停车。
-    Data.xStart := FALSE;
-    Data.xStop := xStop;
-    Data.jogz := FALSE;
-    Data.jogf := FALSE;
-    Data.gohome := FALSE;
-    Data.reset := FALSE;
-    Data.lrJogSpeed := 0;
+    Command := EmptyCommand;
 END_IF
+
+// 从同一处转交本轴命令。失联停车独立于邮箱，即使命令清空仍会传下去。
+Data.xStart := Command.xStart;
+Data.xStop := xStop OR Command.xStop;
+Data.jogz := Command.jogz;
+Data.jogf := Command.jogf;
+Data.gohome := Command.gohome;
+Data.reset := Command.reset;
+Data.lrJogSpeed := Command.lrJogSpeed;
 ]]></ST></Implementation>
   </POU>
 </TcPlcObject>

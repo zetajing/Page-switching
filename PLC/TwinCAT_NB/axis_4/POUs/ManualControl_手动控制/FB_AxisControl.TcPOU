@@ -3,13 +3,11 @@
   <POU Name="FB_AxisControl" Id="{9B2140E4-2674-461A-AEA8-E3B7301EB2D3}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_AxisControl
 // 单轴基础控制：使能、复位、手动点动、标准回原、停止及反馈。
-// 四轴分别使用独立实例；本块不读取位置表，轨迹块通过 xGroupBusy 占用轴控制。
+// 四轴分别使用独立实例；轨迹块通过 GVL_motion.xBusy 占用轴控制。
 VAR_INPUT
-    xPermit : BOOL; // 普通运行及控制权许可；FALSE 请求停车，并禁止新使能和新手动动作。
     xPositiveLimit : BOOL; // 正向硬限位，TRUE 表示触发。
     xNegativeLimit : BOOL; // 负向硬限位，TRUE 表示触发。
     xHomeSensor : BOOL; // 实际原点开关，作为标准回原校准凸轮信号。
-    xGroupBusy : BOOL; // 轨迹占用时禁止手动点动、回原和复位抢占。
 END_VAR
 VAR_IN_OUT
     Axis : AXIS_REF; // 对应 NC 轴引用，直接操作原轴接口。
@@ -19,6 +17,7 @@ VAR_IN_OUT CONSTANT
     Config : ST_AxisConfig; // 只读引用 MAIN 传入的本轴配置，单位跟随 NC。
 END_VAR
 VAR
+    xPermit : BOOL; // 运行许可与控制权均有效时为 TRUE，便于在轴实例内检查。
     fbPower : MC_Power; // 轴软件使能实例；Status 才是实际使能反馈，Data.xStart 仅为请求。
     fbJog : MC_Jog; // 正反点动实例；速度单位为 NC 位置单位/秒。
     fbHome : MC_Home; // NC 标准回零实例，使用配置的回零方式和原点凸轮信号。
@@ -37,6 +36,9 @@ VAR
     lrStopDeceleration : LREAL; // 本扫描停车减速度，单位为 NC 位置单位/秒²；参数无效时按 MC_Stop 默认规则处理。
 END_VAR]]></Declaration>
     <Implementation><ST><![CDATA[// ReadStatus 在 MAIN 开头统一执行，所有轴使用本周期反馈。
+// 直接读取控制权与运行许可。组占用以本扫描轨迹块更新的 GVL_motion.xBusy 为准。
+xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand;
+
 // 1. 回原/复位取上升沿；输入保持 TRUE 不会每扫描重复发起。
 rtHome(CLK := Data.gohome);
 rtReset(CLK := Data.reset);
@@ -48,7 +50,7 @@ xConfigValid := F_AxisConfigValid(Config);
 // 3. 软件使能：Data.xStart 是持续使能请求，xPermit 和有效 I/O 决定能否接受该请求。
 // 已经使能的轴在运动、轨迹占用或 MC_Stop 尚未结束时，由 xHoldPower 暂时保持使能。
 // MC_Power 先执行，下面的 MC_Stop 使用本扫描更新后的使能反馈。
-xHoldPower := fbPower.Status AND (Axis.Status.Moving OR xGroupBusy
+xHoldPower := fbPower.Status AND (Axis.Status.Moving OR GVL_motion.xBusy
     OR (fbStop.Busy AND NOT fbStop.Done AND NOT fbStop.Error));
 // 正负方向受硬限位约束，位置范围有效时再检查位置边界。
 fbPower(Axis := Axis, Enable := (Data.xStart AND xPermit AND NOT Axis.Status.IoDataInvalid) OR xHoldPower,
@@ -64,13 +66,13 @@ IF xConfigValid THEN lrStopDeceleration := Config.lrStopDeceleration; END_IF
 // 轨迹占用或外部给定仍开启时，由轨迹块负责停车。
 // MC_Stop 的 Execute 释放后，等 Busy 变为 FALSE 才允许新的手动运动。
 fbStop(Axis := Axis, Execute := xStopRequest AND fbPower.Status
-    AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled,
+    AND NOT GVL_motion.xBusy AND NOT Axis.Status.ExtSetPointGenEnabled,
     Deceleration := lrStopDeceleration);
 
 // 5. 新手动动作许可：本扫描的使能、停车和反馈状态共同决定能否点动或回原。
 // Data.reset 同时阻断手动，避免同一扫描复位和点动并发。
 xManual := xPermit AND xConfigValid AND fbPower.Status AND NOT xStopRequest
-    AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled
+    AND NOT GVL_motion.xBusy AND NOT Axis.Status.ExtSetPointGenEnabled
     AND NOT fbStop.Busy AND NOT Axis.Status.Error AND NOT Axis.Status.IoDataInvalid
     AND NOT fbReset.Busy AND NOT Data.reset;
 // 用计算 xManual 时的同一批 NC 和 MC 状态解释手动许可，复位块稍后才更新 Busy。
@@ -87,7 +89,7 @@ IF NOT xManual THEN
         Data.nJogBlockReason := 4; // 无运行许可。
     ELSIF NOT xConfigValid THEN
         Data.nJogBlockReason := 5; // 轴配置无效。
-    ELSIF xGroupBusy OR Axis.Status.ExtSetPointGenEnabled THEN
+    ELSIF GVL_motion.xBusy OR Axis.Status.ExtSetPointGenEnabled THEN
         Data.nJogBlockReason := 6; // 轨迹或外部给定占用。
     ELSIF xPositiveLimit OR xNegativeLimit THEN
         Data.nJogBlockReason := 7; // 硬限位触发。
@@ -100,7 +102,7 @@ IF NOT xManual THEN
     END_IF
 END_IF
 // 6. 上位机主动复位；本块不自动反复复位故障轴。
-fbReset(Axis := Axis, Execute := rtReset.Q AND NOT xGroupBusy
+fbReset(Axis := Axis, Execute := rtReset.Q AND NOT GVL_motion.xBusy
     AND NOT Axis.Status.Moving AND NOT Data.xStop);
 // 7. MC_DefaultHoming 使用 NC 配置的回原方式、速度和参考位置。
 // 原点输入接实际传感器；点动按钮释放且点动块不忙时才允许启动回原。
@@ -154,7 +156,7 @@ Data.xOriginSignal := xHomeSensor;
 Data.xStopped := NOT Axis.Status.Moving AND NOT Axis.Status.IoDataInvalid
     AND (ABS(Axis.NcToPlc.ActVelo) <= 0.000001) AND NOT fbJog.Busy AND NOT fbHome.Busy
     AND NOT fbReset.Busy AND (NOT fbStop.Busy OR fbStop.Done);
-Data.xBusy := xGroupBusy OR fbJog.Busy OR fbHome.Busy OR fbStop.Busy OR fbReset.Busy;
+Data.xBusy := GVL_motion.xBusy OR fbJog.Busy OR fbHome.Busy OR fbStop.Busy OR fbReset.Busy;
 Data.udiErrorId := 0;
 IF Axis.Status.Error THEN Data.udiErrorId := Axis.Status.ErrorId;
 ELSIF fbPower.Error THEN Data.udiErrorId := fbPower.ErrorID;
