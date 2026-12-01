@@ -26,6 +26,8 @@ STRUCT
     xBusy : BOOL; // PLC 写、上位机只读：轨迹占用或 Jog/Home/Stop/Reset 忙，含停止锁保持，不等于轴正在运动。
     xStopped : BOOL; // 实际停稳且回原/点动退出，允许 MC_Stop.Done 保持。 PLC 写、上位机只读；不是停止请求，也不要求停止锁已经释放。
     udiErrorId : UDINT; // PLC 写、上位机只读：按 NC/Power/Stop/Home/Jog/Reset 顺序取首个错误码，0 表示未发布错误码。
+    xFeedbackValid : BOOL; // 本扫描 NC I/O 有效，用于手动诊断。
+    nJogBlockReason : UINT; // 本扫描首个点动阻止原因，用于手动诊断。
 END_STRUCT
 END_TYPE
 ]]></Declaration>

@@ -20,6 +20,8 @@
   <ItemGroup>
     <Compile Include="DUTs\ST_AxisMonitor.TcDUT"><SubType>Code</SubType></Compile>
     <Compile Include="DUTs\ST_MachineMonitor.TcDUT"><SubType>Code</SubType></Compile>
+    <Compile Include="DUTs\ST_ManualAxisDiagnostic.TcDUT"><SubType>Code</SubType></Compile>
+    <Compile Include="DUTs\ST_ManualDiagnostics.TcDUT"><SubType>Code</SubType></Compile>
     <Compile Include="DUTs\ST_AxisCommand.TcDUT">
       <SubType>Code</SubType>
     </Compile>

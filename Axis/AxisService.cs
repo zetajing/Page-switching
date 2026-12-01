@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using InduLink.Protocols.Ads;
 
 namespace Page_switching;
@@ -9,7 +10,7 @@ public sealed partial class AxisService : IDisposable
 {
     private readonly AxisServiceOptions _options;
     // 手动读写和控制权维护共用此门闩；不要为了简化调用而改成并发写命令。
-    private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private readonly AdsOperationGate _operationGate = new();
     private readonly object _stateSync = new();
     // 连接成功后才持有客户端，连接状态直接取 ADS 客户端的反馈。
     private AdsClient? _adsClient;
@@ -265,4 +266,85 @@ public sealed partial class AxisService : IDisposable
         _operationGate.Dispose();
     }
 
+    // 保留同一把串行门锁。通过调用方法名记录心跳排队时，实际占用门锁最久的操作。
+    private sealed class AdsOperationGate : IDisposable
+    {
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly object _timingSync = new();
+        private string? _operation;
+        private long _acquiredAt;
+        private long _operationWaitMilliseconds;
+        private long? _heartbeatQueuedAt;
+        private string? _longestOperation;
+        private long _longestWaitMilliseconds;
+        private long _longestHeldMilliseconds;
+        private long _longestOverlapMilliseconds;
+
+        internal readonly record struct HeartbeatTiming(
+            long WaitMilliseconds, string? BlockingOperation,
+            long BlockingWaitMilliseconds, long BlockingHeldMilliseconds, long BlockingOverlapMilliseconds);
+
+        internal async Task WaitAsync(CancellationToken token, [CallerMemberName] string operation = "")
+        {
+            long queuedAt = Environment.TickCount64;
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            lock (_timingSync)
+            {
+                _operation = operation;
+                _acquiredAt = Environment.TickCount64;
+                _operationWaitMilliseconds = _acquiredAt - queuedAt;
+            }
+        }
+
+        internal async Task<HeartbeatTiming> WaitForHeartbeatAsync(CancellationToken token)
+        {
+            long queuedAt = Environment.TickCount64;
+            lock (_timingSync)
+            {
+                _heartbeatQueuedAt = queuedAt;
+                _longestOperation = null;
+                _longestWaitMilliseconds = 0;
+                _longestHeldMilliseconds = 0;
+                _longestOverlapMilliseconds = 0;
+            }
+            try
+            {
+                await WaitAsync(token, "控制站心跳及反馈").ConfigureAwait(false);
+                lock (_timingSync)
+                {
+                    return new(_acquiredAt - queuedAt, _longestOperation,
+                        _longestWaitMilliseconds, _longestHeldMilliseconds, _longestOverlapMilliseconds);
+                }
+            }
+            finally
+            {
+                lock (_timingSync)
+                    _heartbeatQueuedAt = null;
+            }
+        }
+
+        internal void Release()
+        {
+            lock (_timingSync)
+            {
+                if (_heartbeatQueuedAt.HasValue)
+                {
+                    long now = Environment.TickCount64;
+                    // 用实际重叠时间比较各操作，排在心跳前面的多次操作都能被记录。
+                    long overlap = now - Math.Max(_heartbeatQueuedAt.Value, _acquiredAt);
+                    if (overlap > _longestOverlapMilliseconds)
+                    {
+                        _longestOperation = _operation;
+                        _longestWaitMilliseconds = _operationWaitMilliseconds;
+                        _longestOverlapMilliseconds = overlap;
+                        _longestHeldMilliseconds = now - _acquiredAt;
+                    }
+                }
+                _operation = null;
+            }
+            _gate.Release();
+        }
+
+        public void Dispose() => _gate.Dispose();
+    }
 }

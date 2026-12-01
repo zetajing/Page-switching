@@ -48,6 +48,8 @@ namespace Page_switching
             // 连接栏空间有限；读取错误显示省略号，悬停可查看完整变量和原因。
             connectionStateLabel.AutoEllipsis = true;
             connectionStateLabel.ShowTooltip = true;
+            selectedStatusLabel.AutoEllipsis = true;
+            selectedStatusLabel.ShowTooltip = true;
 
             _positionIndicators =
             [
@@ -120,9 +122,20 @@ namespace Page_switching
         // 从轴服务读取最新状态并更新手动页面。
         private async Task RefreshValuesAsync()
         {
+            if (IsDisposed || _lifetimeCancellation.IsCancellationRequested)
+                return;
+
             // 停止请求等待 ADS 时不再追加刷新，保留服务现有的串行读写顺序。
-            if (_refreshInProgress || _stopRequestsInProgress > 0 || IsDisposed || _lifetimeCancellation.IsCancellationRequested)
+            if (_refreshInProgress || _stopRequestsInProgress > 0)
             {
+                // 通讯请求仍在等待时，定时器也可以清除已经过期的显示。
+                Axis axis = SelectedAxis;
+                if (axis.Snapshot.IsFeedbackExpired &&
+                    _statusLabels[axis.AxisNumber - 1].Text != AxisSnapshot.FeedbackExpiredText)
+                {
+                    UpdateAxisOverview(_axisService.Axes.Select(item => item.Snapshot).ToArray());
+                    UpdateSelectedAxisDetails();
+                }
                 return;
             }
 
@@ -169,7 +182,7 @@ namespace Page_switching
             for (var index = 0; index < _positionIndicators.Length; index++)
             {
                 var snapshot = index < snapshots.Count
-                    ? snapshots[index]
+                    ? snapshots[index].ForDisplay()
                     : new AxisSnapshot(index + 1);
                 _positionIndicators[index].Update(
                     snapshot,
@@ -177,7 +190,7 @@ namespace Page_switching
                     _axisService.MinimumPosition,
                     _axisService.MaximumPosition,
                     _axisService.IsConnected);
-                _statusLabels[index].Text = snapshot.StatusText;
+                _statusLabels[index].Text = GetAxisStatusText(snapshot);
                 _statusLabels[index].ForeColor = GetStatusColor(snapshot);
                 var connected = _axisService.IsConnected;
                 UpdateSignalLamp(_negativeLimitLamps[index], "负限位",
@@ -220,8 +233,12 @@ namespace Page_switching
         private void UpdateSelectedAxisDetails()
         {
             Axis axis = SelectedAxis;
-            AxisSnapshot snapshot = axis.Snapshot;
-            selectedStatusLabel.Text = snapshot.StatusText;
+            AxisSnapshot snapshot = axis.Snapshot.ForDisplay();
+            // 轴状态旁显示 PLC 的点动限制。命令结果仍显示在页面下方。
+            string status = GetAxisStatusText(snapshot);
+            if (!string.IsNullOrEmpty(snapshot.JogBlockReason) && snapshot.JogBlockReason != status)
+                status += $" · 点动受限（{snapshot.JogBlockReason}）";
+            selectedStatusLabel.Text = status;
             selectedStatusLabel.ForeColor = GetStatusColor(snapshot);
             selectedActualLabel.Text = FormatValue(snapshot.ActualPosition);
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
@@ -628,6 +645,18 @@ namespace Page_switching
         private static string FormatValue(double? value) =>
             value.HasValue ? $"{value.Value:0.00}" : "--";
 
+        // PLC 没有提供运动位时保留原反馈，报警与限位优先显示。
+        private static string GetAxisStatusText(AxisSnapshot snapshot)
+        {
+            if (snapshot.HasAlarm || snapshot.PositiveLimit || snapshot.NegativeLimit)
+                return snapshot.StatusText;
+            if (snapshot.IsMoving == true)
+                return "运动中";
+            if (snapshot.IsMoving == false && snapshot.StatusText == "就绪")
+                return "静止";
+            return snapshot.StatusText;
+        }
+
         // 根据报警、限位和运行状态选择状态文字颜色。
         private static Color GetStatusColor(AxisSnapshot snapshot)
         {
@@ -639,7 +668,7 @@ namespace Page_switching
             {
                 return UiPalette.Warning;
             }
-            if (snapshot.StatusText == "就绪" || snapshot.StatusText == "运行中")
+            if (snapshot.IsMoving == true || snapshot.StatusText == "就绪" || snapshot.StatusText == "运行中")
             {
                 return UiPalette.Success;
             }

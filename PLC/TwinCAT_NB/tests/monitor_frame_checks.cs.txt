@@ -54,7 +54,7 @@ Check(frame.FaultAxis == 2 && frame.FaultSource == 10 && frame.FaultState == 15,
 Check(frame.CleanupErrorId == 1009u, "cleanup error offset");
 frame.ValidateWaveContract();
 frame.BehaviorVersion = 0;
-Check(frame.ToAxisSnapshots().Count == 4, "behavior mismatch still permits feedback read");
+Check(frame.ToAxisSnapshots().Length == 4, "behavior mismatch still permits feedback read");
 try { frame.ValidateWaveContract(); throw new Exception("wrong behavior accepted"); }
 catch (InvalidOperationException) { checks++; }
 frame.BehaviorVersion = 1;

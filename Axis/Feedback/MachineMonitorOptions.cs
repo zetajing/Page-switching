@@ -10,7 +10,7 @@ public sealed class MachineMonitorOptions
     // 单次 ADS 请求与整轮读取分开计时，四轴监控每轮读取一个结构体。
     public int OperationTimeoutMilliseconds { get; init; } = 1000;
     public int RefreshTimeoutMilliseconds { get; init; } = 3000;
-    public int StaleAfterMilliseconds { get; init; } = 3000;
+    public int StaleAfterMilliseconds { get; init; } = PlcMachineMonitor.FeedbackStaleMilliseconds;
     public int ReconnectIntervalMilliseconds { get; init; } = 3000;
     // 四轴与全局反馈共用一个只读结构体；命令地址仍由 AxisServiceOptions 管理。
     public string SnapshotSymbol { get; init; } = "GVL_HMI.stMonitor";

@@ -5,6 +5,7 @@
 VAR_GLOBAL
     // 整块只读监控接口；由 FB_HmiFeedback 在轴块执行后发布。
     stMonitor : ST_MachineMonitor; // PLC 每扫描发布的整块只读监控帧，包含四轴实际状态与组反馈。
+    stManualDiagnostics : ST_ManualDiagnostics; // 手动页可选的只读诊断帧，独立于原监控帧布局。
     // 保留完整故障码及轨迹诊断；全部由 PLC 发布，上位机只读。
     udiDetailedFaultCode : UDINT; // 完整错误码，不丢失高 16 位。
     nFaultAxis : UINT; // 0 为组故障或无错误；1..4 为对应轴的首个错误。

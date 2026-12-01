@@ -49,8 +49,21 @@ public sealed partial class AxisService
 
     private async Task RunAuthorityLoopAsync(CancellationToken token)
     {
+        // 日志阈值与限频只用于诊断，不参与 PLC 心跳和授权判断。
+        const int slowTimingMilliseconds = 500;
+        const int repeatLogMilliseconds = 5000;
+        long? lastHeartbeatTick = null;
+        DateTimeOffset? lastHeartbeatAt = null;
+        long? lastTimingLog = null;
         while (!token.IsCancellationRequested)
         {
+            DateTimeOffset? previousHeartbeat = lastHeartbeatAt;
+            DateTimeOffset? sentHeartbeat = null;
+            long? heartbeatInterval = null;
+            long heartbeatWriteMilliseconds = 0;
+            long heartbeatHeldMilliseconds = 0;
+            AdsOperationGate.HeartbeatTiming timing = default;
+            string? failure = null;
             try
             {
                 await Task.Delay(250, token).ConfigureAwait(false);
@@ -59,13 +72,27 @@ public sealed partial class AxisService
                     _authorityStatus = ControlAuthorityStatus.Unavailable("停止未确认，本站心跳已暂停，等待 PLC 停车；确认停稳后重启上位机。");
                     continue;
                 }
-                await _operationGate.WaitAsync(token).ConfigureAwait(false);
+                timing = await _operationGate.WaitForHeartbeatAsync(token).ConfigureAwait(false);
+                long acquiredAt = Environment.TickCount64;
                 try
                 {
                     var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 未连接");
                     _authorityHeartbeat = unchecked(_authorityHeartbeat + 1);
-                    await client.WriteAsync(new WriteRequest(client.DeviceId, StationPrefix + ".udiHeartbeat",
-                        DataType.UInt32, _authorityHeartbeat), token).ConfigureAwait(false);
+                    long writeStartedAt = Environment.TickCount64;
+                    try
+                    {
+                        await client.WriteAsync(new WriteRequest(client.DeviceId, StationPrefix + ".udiHeartbeat",
+                            DataType.UInt32, _authorityHeartbeat), token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        heartbeatWriteMilliseconds = Environment.TickCount64 - writeStartedAt;
+                    }
+                    // 只在 ADS 确认写入之后更新，不把定时器唤醒或写入失败算作发送成功。
+                    long sentAt = Environment.TickCount64;
+                    heartbeatInterval = sentAt - lastHeartbeatTick;
+                    lastHeartbeatTick = sentAt;
+                    sentHeartbeat = lastHeartbeatAt = DateTimeOffset.Now;
                     if (_waveActive && HasControlAuthority)
                     {
                         _waveHeartbeat = unchecked(_waveHeartbeat + 1);
@@ -88,16 +115,49 @@ public sealed partial class AxisService
                         (bool)values[1].Value!, (ushort)values[0].Value!, (uint)values[3].Value!,
                         (ushort)values[4].Value!, Environment.TickCount64, null, (bool)values[5].Value!);
                 }
-                finally { _operationGate.Release(); }
+                finally
+                {
+                    heartbeatHeldMilliseconds = Environment.TickCount64 - acquiredAt;
+                    _operationGate.Release();
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
                 // 失败立即撤销本地操作许可；PLC 独立检测心跳并停车，应用不自行切换 Owner。
                 _authorityStatus = ControlAuthorityStatus.Unavailable(ex.Message);
+                failure = ex.Message;
+            }
+
+            // 日志放到门锁外，普通的 250 ms 心跳不会逐条写日志。
+            long now = Environment.TickCount64;
+            if ((failure is not null || heartbeatInterval >= slowTimingMilliseconds ||
+                timing.WaitMilliseconds >= slowTimingMilliseconds || heartbeatHeldMilliseconds >= slowTimingMilliseconds)
+                && (!lastTimingLog.HasValue || now - lastTimingLog.Value >= repeatLogMilliseconds))
+            {
+                lastTimingLog = now;
+                string blocker = timing.BlockingOperation is null ? "无"
+                    : $"{timing.BlockingOperation}（排队 {timing.BlockingWaitMilliseconds} ms，" +
+                      $"持锁 {timing.BlockingHeldMilliseconds} ms，与心跳等待重叠 {timing.BlockingOverlapMilliseconds} ms）";
+                string outcome = failure is null ? string.Empty : $"，本轮处理失败={failure}";
+                try
+                {
+                    OperationJournal.Record("ADS 时序",
+                        $"站点 {ControlStationCode}，上次心跳成功={FormatHeartbeatTime(previousHeartbeat)}，" +
+                        $"本次心跳成功={FormatHeartbeatTime(sentHeartbeat)}，心跳间隔={heartbeatInterval?.ToString() ?? "--"} ms，" +
+                        $"心跳排队={timing.WaitMilliseconds} ms，排队期间占用最长={blocker}，" +
+                        $"写心跳={heartbeatWriteMilliseconds} ms，本轮持锁={heartbeatHeldMilliseconds} ms{outcome}。");
+                }
+                catch (Exception ex)
+                {
+                    // 日志故障不应中断控制站心跳。
+                    System.Diagnostics.Debug.WriteLine("记录 ADS 时序失败：" + ex.Message);
+                }
             }
         }
     }
+
+    private static string FormatHeartbeatTime(DateTimeOffset? sentAt) => sentAt?.ToString("HH:mm:ss.fff") ?? "--";
 
     private void RequireControlAuthority()
     {

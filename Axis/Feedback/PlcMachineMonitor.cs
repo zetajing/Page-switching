@@ -56,6 +56,7 @@ public struct PlcMachineMonitor
 {
     public const ushort LayoutVersion = 4;
     public const ushort ByteSize = 164;
+    internal const int FeedbackStaleMilliseconds = 3000;
     public const ushort ExpectedBehaviorVersion = 1; // 上位机整表预检，PLC 保留运动联锁。
     public ushort Version;
     public ushort Size;
@@ -114,7 +115,7 @@ public struct PlcMachineMonitor
             throw new InvalidOperationException($"监控结构体布局不匹配：版本={Version}，字节数={Size}，要求 {LayoutVersion}/{ByteSize}；请更新配套 PLC。");
     }
 
-    internal IReadOnlyList<AxisSnapshot> ToAxisSnapshots()
+    internal AxisSnapshot[] ToAxisSnapshots()
     {
         ValidateLayout();
         return new[] { Axis1.ToAxisSnapshot(1), Axis2.ToAxisSnapshot(2), Axis3.ToAxisSnapshot(3), Axis4.ToAxisSnapshot(4) };

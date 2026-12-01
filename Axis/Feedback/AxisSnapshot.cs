@@ -2,6 +2,8 @@ namespace Page_switching;
 
 public sealed class AxisSnapshot
 {
+    internal const string FeedbackExpiredText = "PLC 反馈过期";
+
     // 创建一根轴的状态数据，默认显示为未连接。
     public AxisSnapshot(int axisNumber)
     {
@@ -20,6 +22,17 @@ public sealed class AxisSnapshot
     public bool PositiveLimitAvailable { get; internal set; }
     public bool NegativeLimitAvailable { get; internal set; }
     public bool? OriginSignal { get; internal set; }
+    // 配套 PLC 的手动诊断不可用时，运动和点动原因均留空。
+    public bool? IsMoving { get; internal set; }
+    public string? JogBlockReason { get; internal set; }
     public string StatusText { get; internal set; }
+
+    // 门锁排队期间也按本机时钟检查期限，避免界面继续把旧值显示为实时反馈。
+    internal long? FeedbackValidUntilTick { get; set; }
+    internal bool IsFeedbackExpired =>
+        FeedbackValidUntilTick is long deadline && Environment.TickCount64 >= deadline;
+
+    internal AxisSnapshot ForDisplay() =>
+        IsFeedbackExpired ? new AxisSnapshot(AxisNumber) { StatusText = FeedbackExpiredText } : this;
 }
 

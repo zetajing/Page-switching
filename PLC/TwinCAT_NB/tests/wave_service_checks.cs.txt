@@ -96,12 +96,35 @@ internal static class Program
             "cancellation after speed prevents even attempting to set a direction");
     }
 
+    // 用慢速假 ADS 读确认时序日志能指出占用门锁的请求和实际心跳间隔。
+    static async Task CheckAdsTimingAsync()
+    {
+        var model = AdsClient.Model = new FakePlc();
+        using var service = NewService(Options());
+        await service.ConnectAsync(CancellationToken.None);
+        await Until(() => service.HasControlAuthority);
+        int previousCount = OperationJournal.Entries.Count;
+        model.FrameReadDelay = 900;
+        await service.ReadSnapshotAsync(CancellationToken.None);
+        model.FrameReadDelay = 0;
+        await Until(() => OperationJournal.Entries.Skip(previousCount).Any(entry =>
+            entry.StartsWith("ADS 时序:") && entry.Contains("ReadSnapshotAsync")));
+        string timing = OperationJournal.Entries.Skip(previousCount).First(entry =>
+            entry.StartsWith("ADS 时序:") && entry.Contains("ReadSnapshotAsync"));
+        Check(timing.Contains("心跳排队=") && timing.Contains("持锁") && timing.Contains("心跳间隔="),
+            "delayed heartbeat records contention and elapsed time");
+        Check(!timing.Contains("上次心跳成功=--") && !timing.Contains("本次心跳成功=--"),
+            "timing uses two successful ADS writes");
+        Check(model.MotionWrites == 0, "timing diagnostics never write any motion command");
+    }
+
     static async Task Main()
     {
         var temp = Path.GetTempFileName();
         try
         {
             await CheckManualJogLimitsAsync();
+            await CheckAdsTimingAsync();
             string FileText(int count = 4, string dt = "0.002", string header = "OldSignal", string? data = null)
                 => header + "\n" + count + "\n" + dt + "\n1\n1\n1\n0\n0\n0\n" + (data ?? "1,999\n1,999\n2,999\n2,999\n");
             File.WriteAllText(temp, FileText());
@@ -200,8 +223,36 @@ internal static class Program
                 Check(disconnected.Count == 4 && disconnected.All(s => s.ActualPosition is null), "disconnected read is unavailable");
                 await service.ConnectAsync(CancellationToken.None);
                 AdsClient.Model.Frame.Axis1.ActualPosition = 12.5;
+                var initial = await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(initial.All(s => s.StatusText == "等待 PLC 心跳" && s.ActualPosition is null),
+                    "first readable frame establishes a heartbeat baseline");
+                var plc = AdsClient.Model;
+                plc.ManualDiagnostics.Axis1 = new() { Moving = true, FeedbackValid = true, JogBlockReason = 12 };
+                plc.ManualDiagnostics.Axis2 = new() { Moving = true, FeedbackValid = false, JogBlockReason = 1 };
+                Check(System.Runtime.InteropServices.Marshal.SizeOf<PlcManualDiagnostics>() == PlcManualDiagnostics.ByteSize
+                    && System.Runtime.InteropServices.Marshal.SizeOf<PlcManualAxisDiagnostics>() == 4, "manual ADS frame layout");
                 var snapshots = await service.ReadSnapshotAsync(CancellationToken.None);
                 Check(!service.HasControlAuthority && snapshots[0].ActualPosition == 12.5, "read without authority");
+                Check(snapshots[0].IsMoving == true && snapshots[0].JogBlockReason == "请先松开点动按钮",
+                    "per-axis manual state and block reason are read from PLC");
+                Check(snapshots[1].StatusText == "NC 反馈无效" && snapshots[1].IsMoving is null && snapshots[1].ActualPosition is null,
+                    "invalid NC feedback clears numerical and motion feedback for that axis");
+                plc.ManualHeartbeatOffset = 1;
+                var crossing = await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(crossing[0].ActualPosition == 12.5 && crossing[0].IsMoving is null
+                    && crossing[0].JogBlockReason is null, "never combine manual and basic frames from different heartbeats");
+                plc.ManualHeartbeatOffset = 0;
+
+                plc.FrozenHeartbeat = true;
+                typeof(AxisService).GetField("_manualHeartbeatChangedTick",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(service, Environment.TickCount64 - PlcMachineMonitor.FeedbackStaleMilliseconds);
+                var stale = await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(stale.All(s => s.StatusText == "PLC 反馈过期" && s.Speed is null && s.IsMoving is null),
+                    "stalled PLC heartbeat hides all old axis feedback");
+                plc.FrozenHeartbeat = false;
+                snapshots = await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(snapshots[0].IsMoving == true && service.LastError is null, "new heartbeat restores live axis feedback");
                 Check(await service.ReadJogSpeedLimitAsync(1, CancellationToken.None) == 180,
                     "an observer can read the effective jog limit without a motion write");
                 var diagnostic = await service.ReadDiagnosticsAsync(CancellationToken.None);
@@ -227,11 +278,22 @@ internal static class Program
                 Check(OperationJournal.Entries.Count == logCount, "same read error does not flood operation log");
                 AdsClient.Model.Frame.Version = PlcMachineMonitor.LayoutVersion;
                 await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(service.LastError == "等待 PLC 心跳", "recovery requires a newly observed heartbeat change");
+                logCount = OperationJournal.Entries.Count;
+                await service.ReadSnapshotAsync(CancellationToken.None);
                 Check(service.LastError is null, "successful read clears old error");
                 Check(OperationJournal.Entries.Count == logCount + 1, "read recovery recorded once");
                 await service.ReadSnapshotAsync(CancellationToken.None);
                 Check(OperationJournal.Entries.Count == logCount + 1, "normal refresh does not repeat recovery log");
                 Check(AdsClient.Model.TotalWrites == 0, "read failure never attempts reset or reconnect write");
+
+                plc.HasManualDiagnostics = false;
+                var compatible = await service.ReadSnapshotAsync(CancellationToken.None);
+                int reads = plc.ManualDiagnosticsReads;
+                Check(compatible[0].ActualPosition == 12.5 && compatible[0].IsMoving is null && service.LastError is null,
+                    "old PLC without extension still provides the original readable frame");
+                await service.ReadSnapshotAsync(CancellationToken.None);
+                Check(plc.ManualDiagnosticsReads == reads, "unavailable extension is not probed on every refresh");
             }
             AdsClient.Model = new FakePlc();
             using (var service = NewService(Options()))
@@ -644,7 +706,7 @@ namespace InduLink.Protocols.Ads
                 new ReadValue(Model.Session && !Model.HoldSessionLock || !Model.ReleaseAllowed), new ReadValue(Model.AuthorityOwner == 1), new ReadValue(Model.AuthorityAck),
                 new ReadValue((ushort)1), new ReadValue(Model.FeedbackInvalid) }));
         }
-        public Task<T> ReadAnyAsync<T>(string symbol, int[]? args = null, CancellationToken cancellationToken = default)
+        public async Task<T> ReadAnyAsync<T>(string symbol, int[]? args = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (typeof(T) == typeof(double))
@@ -655,12 +717,23 @@ namespace InduLink.Protocols.Ads
                 {
                     if (symbol != $"GVL_motion.aConfig[{axis}].lrMaxVelocity") continue;
                     Model.CancelAfterJogLimitRead?.Cancel();
-                    return Task.FromResult((T)(object)Model.AxisLimits[axis - 1][2]);
+                    return (T)(object)Model.AxisLimits[axis - 1][2];
                 }
                 throw new InvalidDataException("未知的单轴参数符号：" + symbol);
             }
+            if (symbol == PlcManualDiagnostics.Symbol)
+            {
+                Model.ManualDiagnosticsReads++;
+                if (!Model.HasManualDiagnostics) throw new InvalidOperationException("DeviceSymbolNotFound");
+                lock (Model)
+                {
+                    Model.ManualDiagnostics.Heartbeat = Model.Frame.Heartbeat + Model.ManualHeartbeatOffset;
+                    return (T)(object)Model.ManualDiagnostics;
+                }
+            }
+            if (Model.FrameReadDelay > 0) await Task.Delay(Model.FrameReadDelay, cancellationToken);
             if (Model.FailFrameRead) throw new InvalidOperationException("模拟监控读取失败");
-            lock (Model) return Task.FromResult((T)(object)Model.Read());
+            lock (Model) return (T)(object)Model.Read();
         }
         public void Dispose() { IsConnected = false; }
     }
@@ -686,6 +759,16 @@ namespace InduLink.Protocols.Ads
         public uint StartFaultCode;
         public string? FailWriteSymbol;
         public bool FailFrameRead;
+        public int FrameReadDelay;
+        public bool HasManualDiagnostics = true;
+        public uint ManualHeartbeatOffset;
+        public int ManualDiagnosticsReads;
+        internal PlcManualDiagnostics ManualDiagnostics = new()
+        {
+            Version = PlcManualDiagnostics.LayoutVersion, Size = PlcManualDiagnostics.ByteSize,
+            Axis1 = new() { FeedbackValid = true }, Axis2 = new() { FeedbackValid = true },
+            Axis3 = new() { FeedbackValid = true }, Axis4 = new() { FeedbackValid = true }
+        };
         public bool InvalidConfigRead;
         public int JogLimitReads;
         public readonly List<WriteRequest> JogWriteCalls = new();

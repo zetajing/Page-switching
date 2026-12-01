@@ -43,6 +43,47 @@ internal static class Program
         Check(Field<AntdUI.Label>(page, "selectedActualLabel").Text == "0.00", "实际位置只显示数值。");
         Check(Field<AntdUI.Label>(page, "selectedSpeedLabel").Text == "0.00", "实际速度不显示单位或/s后缀。");
 
+        // 使用真实页面的刷新和选轴事件检查运动位、点动受限原因以及过期反馈的显示。
+        var axis1Feedback = service.GetAxis(1).Snapshot;
+        var axis2Feedback = service.GetAxis(2).Snapshot;
+        var selectedStatus = Field<AntdUI.Label>(page, "selectedStatusLabel");
+        var axis1Status = Field<AntdUI.Label>(page, "axis1StatusLabel");
+        var statusSelector = Field<AntdUI.Select>(page, "axisSelector");
+        Check(selectedStatus.Text == "就绪", "旧 PLC 缺少运动诊断时保留原状态。");
+        axis1Feedback.IsMoving = true;
+        axis2Feedback.IsMoving = false;
+        axis2Feedback.JogBlockReason = "轨迹占用";
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(axis1Status.Text == "运动中" && selectedStatus.Text == "运动中",
+            "总览和选中轴都应显示 PLC 的实际运动状态。");
+        statusSelector.SelectedIndex = 1;
+        Check(selectedStatus.Text == "静止 · 点动受限（轨迹占用）" && selectedStatus.ShowTooltip,
+            "点动受限原因只显示在选中轴状态旁，并可在悬停时查看长文本。");
+        statusSelector.SelectedIndex = 0;
+        axis1Feedback.HasAlarm = true;
+        axis1Feedback.StatusText = "报警";
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(axis1Status.Text == "报警" && selectedStatus.Text == "报警", "运动状态不能盖住已有报警。");
+        axis1Feedback.HasAlarm = false;
+        axis1Feedback.StatusText = "就绪";
+        axis1Feedback.FeedbackValidUntilTick = Environment.TickCount64 - 1;
+        var refreshBusy = typeof(Manual).GetField("_refreshInProgress", Private)!;
+        refreshBusy.SetValue(page, true);
+        int readCalls = service.ReadCalls;
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        refreshBusy.SetValue(page, false);
+        Check(service.ReadCalls == readCalls && axis1Status.Text == AxisSnapshot.FeedbackExpiredText
+            && selectedStatus.Text == AxisSnapshot.FeedbackExpiredText
+            && Field<AntdUI.Label>(page, "selectedActualLabel").Text == "--"
+            && Field<AntdUI.Label>(page, "selectedSpeedLabel").Text == "--"
+            && Field<AntdUI.Label>(page, "axis1OriginLamp").Text?.EndsWith("--") == true,
+            "ADS 读取中断时及时清除过期数据，不追加新的通讯请求。");
+        axis1Feedback.FeedbackValidUntilTick = null;
+        axis1Feedback.IsMoving = null;
+        axis2Feedback.IsMoving = null;
+        axis2Feedback.JogBlockReason = null;
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+
         var names = new[] { "enableAllButton", "disableAllButton", "resetAlarmButton", "homeAllButton",
                             "stopAllButton", "jogNegativeButton", "jogPositiveButton", "homeSelectedButton", "stopSelectedButton" };
         var buttons = names.ToDictionary(name => name, name => Field<AntdUI.Button>(page, name));
@@ -328,6 +369,7 @@ namespace Page_switching
         public Task CommandTask { get; set; } = Task.CompletedTask;
         public Task SelectedStopTask { get; set; } = Task.CompletedTask;
         public Task AllStopTask { get; set; } = Task.CompletedTask;
+        public IReadOnlyList<Axis> Axes => _axes;
         public Axis GetAxis(int number) => _axes[number - 1];
         public Task<IReadOnlyList<AxisSnapshot>> ReadSnapshotAsync(CancellationToken token)
         {

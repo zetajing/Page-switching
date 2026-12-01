@@ -129,6 +129,15 @@ UpdateAxisSummary(nAxis := 1);
 UpdateAxisSummary(nAxis := 2);
 UpdateAxisSummary(nAxis := 3);
 UpdateAxisSummary(nAxis := 4);
+
+// 7. 手动诊断与原监控帧分开发布，沿用本扫描已更新的反馈心跳。
+GVL_HMI.stManualDiagnostics.nVersion := 1;
+GVL_HMI.stManualDiagnostics.nByteSize := SIZEOF(GVL_HMI.stManualDiagnostics);
+PublishManualAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis1);
+PublishManualAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis2);
+PublishManualAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis3);
+PublishManualAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis4);
+GVL_HMI.stManualDiagnostics.udiHeartbeat := GVL_HMI.stMonitor.udiHeartbeat;
 ]]></ST></Implementation>
     <Method Name="PublishAxis" Id="{a10bb252-4093-42a0-abdd-82c980cd5792}">
       <Declaration><![CDATA[METHOD PRIVATE PublishAxis
@@ -148,6 +157,21 @@ AxisFeedback.xPositiveLimit := AxisData.xPositiveLimit;
 AxisFeedback.xNegativeLimit := AxisData.xNegativeLimit;
 AxisFeedback.xOriginSignal := AxisData.xOriginSignal;
 AxisFeedback.xEnabled := AxisData.xEnabled;
+]]></ST></Implementation>
+    </Method>
+    <Method Name="PublishManualAxis" Id="{5669E01B-2F3F-4548-9A3E-E0C5183CC1D2}">
+      <Declaration><![CDATA[METHOD PRIVATE PublishManualAxis
+VAR_IN_OUT CONSTANT
+    AxisData : ST_AxisAds;
+END_VAR
+VAR_IN_OUT
+    AxisFeedback : ST_ManualAxisDiagnostic;
+END_VAR
+]]></Declaration>
+      <Implementation><ST><![CDATA[// I/O 无效时保留原因码，运动位只取有效的 NC 实际反馈。
+AxisFeedback.xFeedbackValid := AxisData.xFeedbackValid;
+AxisFeedback.xMoving := AxisData.xFeedbackValid AND AxisData.xMotorRun;
+AxisFeedback.nJogBlockReason := AxisData.nJogBlockReason;
 ]]></ST></Implementation>
     </Method>
     <Method Name="UpdateAxisSummary" Id="{80899950-47cb-48c1-a248-c3977f60f904}">

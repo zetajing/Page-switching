@@ -73,6 +73,32 @@ xManual := xPermit AND xConfigValid AND fbPower.Status AND NOT xStopRequest
     AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled
     AND NOT fbStop.Busy AND NOT Axis.Status.Error AND NOT Axis.Status.IoDataInvalid
     AND NOT fbReset.Busy AND NOT Data.reset;
+// 用计算 xManual 时的同一批 NC 和 MC 状态解释手动许可，复位块稍后才更新 Busy。
+Data.xFeedbackValid := NOT Axis.Status.IoDataInvalid;
+Data.nJogBlockReason := 0;
+IF NOT xManual THEN
+    IF NOT Data.xFeedbackValid THEN
+        Data.nJogBlockReason := 1; // NC I/O 反馈无效。
+    ELSIF Axis.Status.Error THEN
+        Data.nJogBlockReason := 2; // NC 轴报警。
+    ELSIF NOT xPermit AND NOT GVL_control.xCanCommand THEN
+        Data.nJogBlockReason := 3; // 本扫描无控制权。
+    ELSIF NOT xPermit THEN
+        Data.nJogBlockReason := 4; // 无运行许可。
+    ELSIF NOT xConfigValid THEN
+        Data.nJogBlockReason := 5; // 轴配置无效。
+    ELSIF xGroupBusy OR Axis.Status.ExtSetPointGenEnabled THEN
+        Data.nJogBlockReason := 6; // 轨迹或外部给定占用。
+    ELSIF xPositiveLimit OR xNegativeLimit THEN
+        Data.nJogBlockReason := 7; // 硬限位触发。
+    ELSIF NOT fbPower.Status THEN
+        Data.nJogBlockReason := 8; // 轴尚未使能。
+    ELSIF xStopRequest OR fbStop.Busy THEN
+        Data.nJogBlockReason := 9; // 正在停车或停止锁未释放。
+    ELSIF fbReset.Busy OR Data.reset THEN
+        Data.nJogBlockReason := 10; // 复位中或收到复位请求。
+    END_IF
+END_IF
 // 6. 上位机主动复位；本块不自动反复复位故障轴。
 fbReset(Axis := Axis, Execute := rtReset.Q AND NOT xGroupBusy
     AND NOT Axis.Status.Moving AND NOT Data.xStop);
@@ -89,6 +115,21 @@ END_IF
 xJogSpeedValid := (Data.lrJogSpeed > 0) AND (Data.lrJogSpeed <= Config.lrMaxVelocity);
 lrJogVelocity := 0;
 IF xJogSpeedValid THEN lrJogVelocity := Data.lrJogSpeed; END_IF
+// 点动前置条件持续发布，速度和方向条件只解释当前收到的方向请求。
+IF Data.nJogBlockReason = 0 THEN
+    IF fbHome.Busy OR Data.gohome THEN
+        Data.nJogBlockReason := 11; // 回原中或收到回原请求。
+    ELSIF NOT xJogArmed THEN
+        Data.nJogBlockReason := 12; // 等待松开点动按钮。
+    ELSIF Data.jogz AND Data.jogf THEN
+        Data.nJogBlockReason := 13; // 正反方向同时请求。
+    ELSIF (Data.jogz OR Data.jogf) AND NOT xJogSpeedValid THEN
+        Data.nJogBlockReason := 14; // 速度无效。
+    ELSIF (Data.jogz AND NOT fbPower.Enable_Positive) OR (Data.jogf AND NOT fbPower.Enable_Negative) THEN
+        Data.nJogBlockReason := 15; // 请求方向已到位置边界。
+    END_IF
+END_IF
+
 // 8. jogz 正向、jogf 负向，保持运行、释放减速；正反同时按下不运行。
 // CONTINOUS 是 Tc2_MC2 的实际枚举名称，采用这里传入的速度和动态参数。
 fbJog(Axis := Axis, JogForward := Data.jogz AND NOT Data.jogf
