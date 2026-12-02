@@ -72,38 +72,33 @@ fbStop(Axis := Axis, Execute := xStopRequest AND fbPower.Status
     AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled,
     Deceleration := lrStopDeceleration);
 
-// 5. 新手动动作许可：本扫描的使能、停车和反馈状态共同决定能否点动或回原。
-// Data.reset 同时阻断手动，避免同一扫描复位和点动并发。
-xManual := xPermit AND xConfigValid AND fbPower.Status AND NOT xStopRequest
-    AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled
-    AND NOT fbStop.Busy AND NOT Axis.Status.Error AND NOT Axis.Status.IoDataInvalid
-    AND NOT fbReset.Busy AND NOT Data.reset;
-// 用计算 xManual 时的同一批 NC 和 MC 状态解释手动许可，复位块稍后才更新 Busy。
+// 5. 判断手动许可及拒绝原因。按原优先级判断，避免许可与诊断维护两套条件。
+// 硬限位同时设置 xStopRequest；先报限位，现场可直接查触发的开关。
 Data.xFeedbackValid := NOT Axis.Status.IoDataInvalid;
 Data.nJogBlockReason := 0;
-IF NOT xManual THEN
-    IF NOT Data.xFeedbackValid THEN
-        Data.nJogBlockReason := 1; // NC I/O 反馈无效。
-    ELSIF Axis.Status.Error THEN
-        Data.nJogBlockReason := 2; // NC 轴报警。
-    ELSIF NOT xPermit AND NOT xCanCommand THEN
-        Data.nJogBlockReason := 3; // 本扫描无控制权。
-    ELSIF NOT xPermit THEN
-        Data.nJogBlockReason := 4; // 无运行许可。
-    ELSIF NOT xConfigValid THEN
-        Data.nJogBlockReason := 5; // 轴配置无效。
-    ELSIF xGroupBusy OR Axis.Status.ExtSetPointGenEnabled THEN
-        Data.nJogBlockReason := 6; // 轨迹或外部给定占用。
-    ELSIF xPositiveLimit OR xNegativeLimit THEN
-        Data.nJogBlockReason := 7; // 硬限位触发。
-    ELSIF NOT fbPower.Status THEN
-        Data.nJogBlockReason := 8; // 轴尚未使能。
-    ELSIF xStopRequest OR fbStop.Busy THEN
-        Data.nJogBlockReason := 9; // 正在停车或停止锁未释放。
-    ELSIF fbReset.Busy OR Data.reset THEN
-        Data.nJogBlockReason := 10; // 复位中或收到复位请求。
-    END_IF
+IF NOT Data.xFeedbackValid THEN
+    Data.nJogBlockReason := 1; // NC I/O 反馈无效。
+ELSIF Axis.Status.Error THEN
+    Data.nJogBlockReason := 2; // NC 轴报警。
+ELSIF NOT xCanCommand THEN
+    Data.nJogBlockReason := 3; // 本扫描无控制权。
+ELSIF NOT xMotionPermit THEN
+    Data.nJogBlockReason := 4; // 无运行许可。
+ELSIF NOT xConfigValid THEN
+    Data.nJogBlockReason := 5; // 轴配置无效。
+ELSIF xGroupBusy OR Axis.Status.ExtSetPointGenEnabled THEN
+    Data.nJogBlockReason := 6; // 轨迹或外部给定占用。
+ELSIF xPositiveLimit OR xNegativeLimit THEN
+    Data.nJogBlockReason := 7; // 硬限位触发。
+ELSIF NOT fbPower.Status THEN
+    Data.nJogBlockReason := 8; // 轴尚未使能。
+ELSIF xStopRequest OR fbStop.Busy THEN
+    Data.nJogBlockReason := 9; // 正在停车或停止锁未释放。
+ELSIF fbReset.Busy OR Data.reset THEN
+    Data.nJogBlockReason := 10; // 复位中或收到复位请求。
 END_IF
+// 后面还会发布点动方向或速度原因，这里先固定点动和回原共用的许可。
+xManual := Data.nJogBlockReason = 0;
 // 6. 上位机主动复位；本块不自动反复复位故障轴。
 fbReset(Axis := Axis, Execute := rtReset.Q AND NOT xGroupBusy
     AND NOT Axis.Status.Moving AND NOT Data.xStop);

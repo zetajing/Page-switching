@@ -9,12 +9,15 @@ public sealed partial class AxisService
     // 保留手动页原有速度上限；各轴还受 PLC 实际配置约束。
     public const int ManualJogSpeedCeiling = 180;
 
+    // 单轴和全轴使用同一份设备许可，按钮只额外核对各自所需的地址。
+    private bool can_control_manually => !WaveOperationActive && IsConnected && HasControlAuthority;
+
     public bool CanControlAll
     {
         get
         {
             // 先检查公共条件，再逐轴检查符号；任意一项缺失都不能开放全轴操作。
-            if (WaveOperationActive || !IsConnected || !HasControlAuthority)
+            if (!can_control_manually)
             {
                 return false;
             }
@@ -38,7 +41,7 @@ public sealed partial class AxisService
     {
         ValidateAxisNumber(axisNumber);
         var map = _options.AxisSymbols[axisNumber - 1];
-        if (WaveOperationActive || !IsConnected || !HasControlAuthority)
+        if (!can_control_manually)
         {
             return false;
         }
@@ -62,12 +65,9 @@ public sealed partial class AxisService
     // 使能和撤使能使用同一组地址，按轴号顺序提交。
     private Task SetAllEnabledAsync(bool enabled, CancellationToken cancellationToken)
     {
-        var symbols = new string[_options.AxisSymbols.Count];
-        for (int i = 0; i < symbols.Length; i++)
-        {
-            symbols[i] = _options.AxisSymbols[i].EnableCommand;
-        }
-        return WriteAllAsync(symbols, enabled, cancellationToken);
+        var command_symbols = _options.AxisSymbols
+            .Select(static axis => axis.EnableCommand).ToArray();
+        return WriteAllAsync(command_symbols, enabled, cancellationToken);
     }
 
     // 单轴使能沿用批量写入的门锁、控制权和造波互锁，只提交本轴符号。
@@ -111,12 +111,9 @@ public sealed partial class AxisService
     // 将四根轴的 ResetAlarmCommand 置位 50 毫秒后复位。
     public Task ResetAlarmsAsync(CancellationToken cancellationToken)
     {
-        var symbols = new string[_options.AxisSymbols.Count];
-        for (int i = 0; i < symbols.Length; i++)
-        {
-            symbols[i] = _options.AxisSymbols[i].ResetAlarmCommand;
-        }
-        return PulseAllAsync(symbols, cancellationToken);
+        var command_symbols = _options.AxisSymbols
+            .Select(static axis => axis.ResetAlarmCommand).ToArray();
+        return PulseAllAsync(command_symbols, cancellationToken);
     }
 
     // 本轴报警复位复用原有 50 ms 脉冲，取消时仍尝试清零。
@@ -130,23 +127,17 @@ public sealed partial class AxisService
     // 将四根轴的 HomeCommand 置位 50 毫秒后复位。
     public Task HomeAllAsync(CancellationToken cancellationToken)
     {
-        var symbols = new string[_options.AxisSymbols.Count];
-        for (int i = 0; i < symbols.Length; i++)
-        {
-            symbols[i] = _options.AxisSymbols[i].HomeCommand;
-        }
-        return PulseAllAsync(symbols, cancellationToken);
+        var command_symbols = _options.AxisSymbols
+            .Select(static axis => axis.HomeCommand).ToArray();
+        return PulseAllAsync(command_symbols, cancellationToken);
     }
 
     // 将四根轴的 StopCommand 置位 50 毫秒后复位。
     public Task StopAllAsync(CancellationToken cancellationToken)
     {
-        var symbols = new string[_options.AxisSymbols.Count];
-        for (int i = 0; i < symbols.Length; i++)
-        {
-            symbols[i] = _options.AxisSymbols[i].StopCommand;
-        }
-        return PulseAllAsync(symbols, cancellationToken);
+        var command_symbols = _options.AxisSymbols
+            .Select(static axis => axis.StopCommand).ToArray();
+        return PulseAllAsync(command_symbols, cancellationToken);
     }
 
     // 触发指定轴的 HomeCommand，使该轴开始回零。
@@ -373,7 +364,6 @@ public sealed partial class AxisService
         CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        ValidateAxisNumber(axisNumber);
         if (string.IsNullOrWhiteSpace(symbol))
         {
             throw new InvalidOperationException($"轴 {axisNumber} 尚未配置 ADS 控制符号。");

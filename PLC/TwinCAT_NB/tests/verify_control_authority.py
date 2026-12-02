@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import unittest
 import xml.etree.ElementTree as ET
-from plc_source import main_source
+from plc_source import extract_manual_permission, main_source
 from types import SimpleNamespace as NS
 from verify_upload_assembly import StBranch
 
@@ -222,11 +222,12 @@ class AxisInterlockChecks(unittest.TestCase):
         permit = re.search(r"xPermit := .*?;", source, re.S)[0]
         enable = re.search(r"fbPower\(Axis := Axis,\s*Enable := (.*?),\s*Enable_Positive", source, re.S)[1]
         reset = re.search(r"fbReset\(Axis := Axis,\s*Execute := (.*?)\);", source, re.S)[1]
-        manual = re.search(r"xManual := .*?;", source, re.S)[0]
+        manual = extract_manual_permission(source)
         program = StBranch(permit + " xEnable := " + enable + "; xReset := " + reset + "; " + manual)
         for invalid in (False, True):
             values = dict(Data=NS(xStart=True, reset=True, xStop=False),
                           xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
+                          xPositiveLimit=False, xNegativeLimit=False,
                           xConfigValid=True, xHoldPower=False, Axis=NS(Status=NS(
                               IoDataInvalid=invalid, Moving=False, Error=False, ExtSetPointGenEnabled=False)),
                           rtReset=NS(Q=True), xStopRequest=False,

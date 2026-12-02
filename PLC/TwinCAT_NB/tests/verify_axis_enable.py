@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 import re
 import unittest
-from plc_source import expand_axis_checks, pou_source
+from plc_source import expand_axis_checks, extract_manual_permission, pou_source
 import xml.etree.ElementTree as ET
 from verify_upload_assembly import StBranch
 from verify_virtual_config import AxisConfigFixture
@@ -35,7 +35,7 @@ class AxisEnableChecks(unittest.TestCase):
             'xNegative := ' + argument('fbPower', 'Enable_Negative', 'Override') + ';',
             assignment('xStopRequest'),
             'xStopExecute := ' + argument('fbStop', 'Execute', 'Deceleration') + ';',
-            assignment('xManual')]))
+            extract_manual_permission(source)]))
 
     def fixture(self, configured=True):
         config = NS(lrMinPosition=-10, lrMaxPosition=10, lrMaxVelocity=5,

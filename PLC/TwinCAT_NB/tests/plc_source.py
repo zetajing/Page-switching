@@ -60,3 +60,10 @@ def pou_source(path):
 
 def main_source(root):
     return pou_source(root / 'axis_4/POUs/MAIN.TcPOU')
+
+
+def extract_manual_permission(source):
+    # 许可由原因分支算出，离线执行时需要保留赋值前的全部判断。
+    start = source.index('Data.xFeedbackValid :=')
+    end = source.index(';', source.index('xManual :=', start)) + 1
+    return re.sub(r'//[^\n]*', '', source[start:end])

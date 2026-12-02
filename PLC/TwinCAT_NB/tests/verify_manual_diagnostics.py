@@ -6,6 +6,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from verify_upload_assembly import StBranch
+from plc_source import extract_manual_permission
 
 
 AXIS_PROJECT = Path(__file__).resolve().parents[1] / "axis_4"
@@ -22,7 +23,7 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         source = axis.findtext("./POU/Implementation/ST")
         # 提取真实手动许可及原因分支，运动块的状态在测试里作为输入。
         permit = re.search(r"\bxPermit := .*?;", source)[0]
-        common = source[source.index("xManual :="):source.index("// 6. 上位机主动复位")]
+        common = extract_manual_permission(source)
         jog = source[source.index("IF NOT xManual OR fbHome.Busy"):source.index("// 8. jogz 正向")]
         cls.program = StBranch(without_comments(permit + "\n" + common + jog))
         feedback = ET.parse(AXIS_PROJECT / "POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
