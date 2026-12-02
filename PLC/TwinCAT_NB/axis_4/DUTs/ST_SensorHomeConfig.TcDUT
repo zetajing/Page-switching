@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_SensorHomeConfig" Id="{11DBA6F3-D62F-4329-B03D-7DE5DADB2F02}">
+    <Declaration><![CDATA[TYPE ST_SensorHomeConfig :
+STRUCT
+    is_enabled : BOOL; // FALSE 沿用模式 1。现场参数和输入确认后才开启模式 2。
+    approach_direction : SINT; // 最终触边方向，1 正向，-1 负向。
+    jog_speed : LREAL; // 搜索和触边共用低速，单位跟随 NC。
+    max_travel : LREAL; // 总行程含折返，单位跟随 NC。
+    search_timeout : TIME; // 从接单到确认设零的总时限。
+END_STRUCT
+END_TYPE]]></Declaration>
+  </DUT>
+</TcPlcObject>

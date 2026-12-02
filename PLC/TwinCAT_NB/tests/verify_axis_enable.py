@@ -48,6 +48,7 @@ class AxisEnableChecks(unittest.TestCase):
                     Data=NS(xStart=True, xStop=False, reset=False),
                     xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
                     xPositiveLimit=False, xNegativeLimit=False,
+                    sensor_home=NS(is_aborting=False, can_release_limit_stop=False),
                     fbPower=NS(Status=True), fbStop=NS(Busy=False, Done=False, Error=False),
                     fbJog=NS(Busy=False), fbHome=NS(Busy=False), fbReset=NS(Busy=False))
 
@@ -113,6 +114,7 @@ class AxisEnableChecks(unittest.TestCase):
                 self.assertIn('xMotionPermit := GVL_motion.xMotionPermit', arguments)
                 self.assertIn('xCanCommand := GVL_control.xCanCommand', arguments)
                 self.assertIn('xGroupBusy := GVL_motion.xBusy', arguments)
+                self.assertIn(f'sensor_home_settings := GVL_motion.aSensorHome[{axis}]', arguments)
         source = pou_source(ROOT / 'axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU')
         self.assertNotRegex(re.sub(r'//[^\n]*', '', source), r'\bGVL_')
 
@@ -155,6 +157,24 @@ class AxisEnableChecks(unittest.TestCase):
             values['Axis'].Status.ExtSetPointGenEnabled = True
             self.program.run(values)
             self.assertFalse(values['xStopExecute'])
+
+    def test_sensor_home_only_releases_single_limit_stop_for_inward_jog(self):
+        values = self.fixture()
+        values['xNegativeLimit'] = True
+        self.program.run(values)
+        self.assertTrue(values['xStopExecute'])
+        values['sensor_home'].can_release_limit_stop = True
+        self.program.run(values)
+        self.assertFalse(values['xStopExecute'])
+        self.assertFalse(values['xManual'])
+        values['Data'].xStop = True
+        self.program.run(values)
+        self.assertTrue(values['xStopExecute'])
+        values['Data'].xStop = False
+        values['xPositiveLimit'] = True
+        values['sensor_home'].can_release_limit_stop = False
+        self.program.run(values)
+        self.assertTrue(values['xStopExecute'])
 
     def test_power_is_held_until_deceleration_finishes_then_disable_is_allowed(self):
         values = self.fixture(configured=False)

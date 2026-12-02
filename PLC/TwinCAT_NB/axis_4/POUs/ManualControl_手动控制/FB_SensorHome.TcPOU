@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SensorHome" Id="{8F688B32-F96E-45BE-B710-147D79F2148D}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_SensorHome
+VAR_INPUT
+    is_start : BOOL;
+    is_reset : BOOL;
+    is_cancelled : BOOL;
+    is_stopped : BOOL;
+    is_stop_locked : BOOL;
+    is_jogging : BOOL;
+    is_homed : BOOL;
+    is_reference_done : BOOL;
+    has_reference_error : BOOL;
+    is_positive_limit : BOOL;
+    is_negative_limit : BOOL;
+    is_home_sensor : BOOL;
+    can_jog_forward : BOOL;
+    can_jog_backward : BOOL;
+    actual_position : LREAL;
+    max_velocity : LREAL;
+    min_position : LREAL;
+    max_position : LREAL;
+END_VAR
+VAR_IN_OUT CONSTANT
+    settings : ST_SensorHomeConfig;
+END_VAR
+VAR_OUTPUT
+    is_busy : BOOL;
+    is_aborting : BOOL;
+    is_jog_forward : BOOL;
+    is_jog_backward : BOOL;
+    can_release_limit_stop : BOOL;
+    is_reset_reference : BOOL;
+    is_set_reference : BOOL;
+    jog_speed : LREAL;
+    reference_position : LREAL;
+    error_id : UDINT;
+END_VAR
+VAR CONSTANT
+    IDLE : USINT := 0;
+    RESET_REFERENCE : USINT := 10;
+    PROBE : USINT := 20;
+    WAIT_TURN : USINT := 30;
+    APPROACH : USINT := 40;
+    WAIT_ZERO : USINT := 50;
+    SET_ZERO : USINT := 60;
+    ABORTING : USINT := 90;
+    ERROR_SETTINGS : UDINT := 16#F101;
+    ERROR_NOT_READY : UDINT := 16#F102;
+    ERROR_SENSORS : UDINT := 16#F103;
+    ERROR_TIMEOUT : UDINT := 16#F104;
+    ERROR_TRAVEL : UDINT := 16#F105;
+    ERROR_DIRECTION : UDINT := 16#F106;
+    ERROR_REFERENCE : UDINT := 16#F107;
+    ERROR_CANCELLED : UDINT := 16#F108;
+    MAX_POSITION_VALUE : LREAL := 1.0E12;
+END_VAR
+VAR
+    state : USINT;
+    watchdog : TON;
+    active_timeout : TIME;
+    max_travel : LREAL;
+    travelled : LREAL;
+    previous_position : LREAL;
+    edge_position : LREAL;
+    is_approach_forward : BOOL;
+    has_seen_cam : BOOL;
+END_VAR]]></Declaration>
+    <Implementation><ST><![CDATA[// 每扫描撤销未在当前阶段重新给出的命令，异常时也会立即释放 JOG。
+is_jog_forward := FALSE;
+is_jog_backward := FALSE;
+is_reset_reference := FALSE;
+is_set_reference := FALSE;
+watchdog(IN := (state <> IDLE) AND (state <> ABORTING), PT := active_timeout);
+IF (state <> IDLE) AND (state <> ABORTING) THEN CheckRun(); END_IF
+
+CASE state OF
+    IDLE:
+        IF is_reset THEN error_id := 0; END_IF
+        IF is_start THEN StartSearch(); END_IF
+    RESET_REFERENCE:
+        ResetReference();
+    PROBE:
+        ProbeForCam();
+    WAIT_TURN:
+        IF is_stopped THEN
+            IF is_home_sensor THEN AbortSearch(ERROR_SENSORS);
+            ELSE state := APPROACH;
+            END_IF
+        END_IF
+    APPROACH:
+        ApproachCam();
+    WAIT_ZERO:
+        WaitForZero();
+    SET_ZERO:
+        is_set_reference := TRUE;
+        IF is_reference_done AND is_homed THEN state := IDLE; END_IF
+    ABORTING:
+        IF is_stopped THEN state := IDLE; END_IF
+END_CASE
+is_busy := state <> IDLE;
+is_aborting := state = ABORTING;
+// 若从限位上开始，先释放已停稳的停车锁，校准完成后才允许实际 JOG。
+can_release_limit_stop := (is_positive_limit AND NOT is_negative_limit
+    AND (is_jog_backward OR (((state = RESET_REFERENCE) OR is_reset_reference)
+    AND can_jog_backward)))
+    OR (is_negative_limit AND NOT is_positive_limit
+    AND (is_jog_forward OR (((state = RESET_REFERENCE) OR is_reset_reference)
+    AND can_jog_forward)));
+]]></ST></Implementation>
+    <Method Name="StartSearch" Id="{BECB1403-C41F-4C05-AC0A-015AB4E4122F}">
+      <Declaration><![CDATA[METHOD PRIVATE StartSearch]]></Declaration>
+      <Implementation><ST><![CDATA[// 锁存确认过的配置，运行中的在线修改不能改变速度、方向或时限。
+IF NOT ((settings.approach_direction = 1) OR (settings.approach_direction = -1))
+    OR NOT ((settings.jog_speed > 0) AND (settings.jog_speed <= max_velocity))
+    OR NOT ((settings.max_travel > 0) AND (settings.max_travel < MAX_POSITION_VALUE))
+    OR (settings.search_timeout <= T#0MS) OR (min_position > 0) OR (max_position < 0) THEN
+    error_id := ERROR_SETTINGS;
+    RETURN;
+END_IF
+IF is_cancelled OR NOT is_stopped OR NOT (ABS(actual_position) < MAX_POSITION_VALUE) THEN
+    error_id := ERROR_NOT_READY;
+    RETURN;
+END_IF
+IF (is_positive_limit AND is_negative_limit)
+    OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
+    error_id := ERROR_SENSORS;
+    RETURN;
+END_IF
+error_id := 0;
+jog_speed := settings.jog_speed;
+max_travel := settings.max_travel;
+active_timeout := settings.search_timeout;
+is_approach_forward := settings.approach_direction = 1;
+has_seen_cam := is_home_sensor;
+previous_position := actual_position;
+travelled := 0;
+// 搜索中断后旧的 NC 回原标志不能被当作这次成功。
+state := RESET_REFERENCE;
+]]></ST></Implementation>
+    </Method>
+    <Method Name="ResetReference" Id="{ED272C47-E3DA-4339-9959-3B6479367918}">
+      <Declaration><![CDATA[METHOD PRIVATE ResetReference]]></Declaration>
+      <Implementation><ST><![CDATA[IF (is_positive_limit AND NOT can_jog_backward)
+    OR (is_negative_limit AND NOT can_jog_forward) THEN
+    AbortSearch(ERROR_DIRECTION);
+    RETURN;
+END_IF
+IF is_stop_locked THEN RETURN; END_IF
+is_reset_reference := TRUE;
+IF is_reference_done AND NOT is_homed THEN state := PROBE; END_IF
+]]></ST></Implementation>
+    </Method>
+    <Method Name="CheckRun" Id="{EF0083BB-13A5-4860-A0D2-AE8F04682301}">
+      <Declaration><![CDATA[METHOD PRIVATE CheckRun]]></Declaration>
+      <Implementation><ST><![CDATA[IF is_cancelled THEN AbortSearch(ERROR_CANCELLED); RETURN; END_IF
+IF has_reference_error THEN AbortSearch(ERROR_REFERENCE); RETURN; END_IF
+IF watchdog.Q THEN AbortSearch(ERROR_TIMEOUT); RETURN; END_IF
+IF (is_positive_limit AND is_negative_limit)
+    OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
+    AbortSearch(ERROR_SENSORS);
+    RETURN;
+END_IF
+// 设参考位置会改变 NC 坐标，行程只累计到设坐标前。
+IF state = SET_ZERO THEN RETURN; END_IF
+travelled := travelled + ABS(actual_position - previous_position);
+previous_position := actual_position;
+IF NOT (travelled <= max_travel) THEN AbortSearch(ERROR_TRAVEL); END_IF
+]]></ST></Implementation>
+    </Method>
+    <Method Name="ProbeForCam" Id="{C2DAA194-158B-44F3-9D55-5D0E00920F84}">
+      <Declaration><![CDATA[METHOD PRIVATE ProbeForCam]]></Declaration>
+      <Implementation><ST><![CDATA[// 先向触边方向的反方向找传感器外侧；遇该方向的限位也转入停稳等待。
+IF (is_approach_forward AND is_negative_limit)
+    OR (NOT is_approach_forward AND is_positive_limit) THEN
+    state := WAIT_TURN;
+    RETURN;
+END_IF
+IF is_home_sensor THEN
+    has_seen_cam := TRUE;
+ELSIF has_seen_cam THEN
+    state := WAIT_TURN;
+    RETURN;
+END_IF
+JogInDirection(NOT is_approach_forward);
+]]></ST></Implementation>
+    </Method>
+    <Method Name="ApproachCam" Id="{D06746D1-A82C-4DB0-ABB9-E959A98AFB66}">
+      <Declaration><![CDATA[METHOD PRIVATE ApproachCam]]></Declaration>
+      <Implementation><ST><![CDATA[IF (is_approach_forward AND is_positive_limit)
+    OR (NOT is_approach_forward AND is_negative_limit) THEN
+    AbortSearch(ERROR_DIRECTION);
+    RETURN;
+END_IF
+IF is_home_sensor THEN
+    // 转向前已确认原点开关断开，只接收低速运行中采到的触发位置。
+    IF NOT is_jogging THEN AbortSearch(ERROR_SENSORS); RETURN; END_IF
+    edge_position := actual_position;
+    state := WAIT_ZERO;
+    RETURN;
+END_IF
+JogInDirection(is_approach_forward);
+]]></ST></Implementation>
+    </Method>
+    <Method Name="JogInDirection" Id="{BFE739E9-1DF0-451B-867A-BE1178BD7CD8}">
+      <Declaration><![CDATA[METHOD PRIVATE JogInDirection
+VAR_INPUT
+    is_forward : BOOL;
+END_VAR]]></Declaration>
+      <Implementation><ST><![CDATA[IF is_forward AND can_jog_forward THEN
+    is_jog_forward := TRUE;
+ELSIF NOT is_forward AND can_jog_backward THEN
+    is_jog_backward := TRUE;
+ELSE
+    AbortSearch(ERROR_DIRECTION);
+END_IF
+]]></ST></Implementation>
+    </Method>
+    <Method Name="WaitForZero" Id="{4A04C6B7-24D0-4566-BE1E-8C218AA1D084}">
+      <Declaration><![CDATA[METHOD PRIVATE WaitForZero]]></Declaration>
+      <Implementation><ST><![CDATA[IF is_positive_limit OR is_negative_limit THEN
+    AbortSearch(ERROR_SENSORS);
+    RETURN;
+END_IF
+IF NOT is_stopped THEN RETURN; END_IF
+// 用触发扫描记录的位置补偿制动距离，触发沿对应 0。
+reference_position := actual_position - edge_position;
+IF (reference_position >= min_position) AND (reference_position <= max_position) THEN
+    state := SET_ZERO;
+ELSE
+    AbortSearch(ERROR_DIRECTION);
+END_IF
+]]></ST></Implementation>
+    </Method>
+    <Method Name="AbortSearch" Id="{E8CF8FB2-4817-41CF-BA17-6407ECDCB167}">
+      <Declaration><![CDATA[METHOD PRIVATE AbortSearch
+VAR_INPUT
+    reason : UDINT;
+END_VAR]]></Declaration>
+      <Implementation><ST><![CDATA[error_id := reason;
+state := ABORTING;
+]]></ST></Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

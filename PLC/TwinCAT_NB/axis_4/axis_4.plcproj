@@ -52,6 +52,9 @@
     <Compile Include="DUTs\ST_AxisConfig.TcDUT">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="DUTs\ST_SensorHomeConfig.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="DUTs\ST_TrajectoryPoint.TcDUT">
       <SubType>Code</SubType>
     </Compile>
@@ -69,6 +72,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="POUs\ManualControl_手动控制\FB_AxisControl.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="POUs\ManualControl_手动控制\FB_SensorHome.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="POUs\Trajectory_点位与轨迹\FB_FourAxisTrajectory.TcPOU">

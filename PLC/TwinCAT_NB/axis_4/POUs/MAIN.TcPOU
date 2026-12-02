@@ -121,7 +121,10 @@ ELSIF GVL_axis.Axis1.jogz OR GVL_axis.Axis1.jogf OR GVL_axis.Axis1.gohome OR GVL
     nAbortReason := 5;
 END_IF
 // 启动就绪才要求回原和静止，运行中用使能反馈判断掉使能。
-xAxesReady := xAllEnabled;
+// 寻原换向时轴可能处于静止，仍需等整次回原退出才可启动轨迹。
+xAxesReady := xAllEnabled
+    AND NOT fbAxis1.is_sensor_home_active AND NOT fbAxis2.is_sensor_home_active
+    AND NOT fbAxis3.is_sensor_home_active AND NOT fbAxis4.is_sensor_home_active;
 FOR i := 1 TO 4 DO
     xAxesReady := xAxesReady AND GVL_sy.axis[i].Status.Homed AND GVL_sy.axis[i].Status.StandStill AND NOT GVL_sy.axis[i].Status.Stopping;
     xAxisFault := xAxisFault OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
@@ -146,19 +149,19 @@ fbTrajectory(Axes := GVL_sy.axis, xAxesReady := xAxesReady, xAbort := xAbort, xA
 fbAxis1(Axis := GVL_sy.axis[1], Data := GVL_axis.Axis1, Config := GVL_motion.aConfig[1],
     xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[1], xNegativeLimit := GVL_motion.axNegativeLimit[1],
-    xHomeSensor := GVL_motion.axHomeSensor[1]);
+    xHomeSensor := GVL_motion.axHomeSensor[1], sensor_home_settings := GVL_motion.aSensorHome[1]);
 fbAxis2(Axis := GVL_sy.axis[2], Data := GVL_axis.Axis2, Config := GVL_motion.aConfig[2],
     xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[2], xNegativeLimit := GVL_motion.axNegativeLimit[2],
-    xHomeSensor := GVL_motion.axHomeSensor[2]);
+    xHomeSensor := GVL_motion.axHomeSensor[2], sensor_home_settings := GVL_motion.aSensorHome[2]);
 fbAxis3(Axis := GVL_sy.axis[3], Data := GVL_axis.Axis3, Config := GVL_motion.aConfig[3],
     xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[3], xNegativeLimit := GVL_motion.axNegativeLimit[3],
-    xHomeSensor := GVL_motion.axHomeSensor[3]);
+    xHomeSensor := GVL_motion.axHomeSensor[3], sensor_home_settings := GVL_motion.aSensorHome[3]);
 fbAxis4(Axis := GVL_sy.axis[4], Data := GVL_axis.Axis4, Config := GVL_motion.aConfig[4],
     xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
     xPositiveLimit := GVL_motion.axPositiveLimit[4], xNegativeLimit := GVL_motion.axNegativeLimit[4],
-    xHomeSensor := GVL_motion.axHomeSensor[4]);
+    xHomeSensor := GVL_motion.axHomeSensor[4], sensor_home_settings := GVL_motion.aSensorHome[4]);
 ]]></ST>
       </Implementation>
     </Action>

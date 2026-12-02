@@ -41,6 +41,33 @@
 
 `xJogArmed` 在停车或轨迹占用后需要两方向按钮都松开才会重新允许点动。点动速度和轴参数可同时观察 `GVL_axis.Axis1.lrJogSpeed` 和 `GVL_motion.aConfig[1].lrMaxVelocity`。
 
+### 两种手动回原
+
+上位机继续用「选中轴回零」和「全部轴回零」。PLC 按 `GVL_motion.aSensorHome[轴号]` 选择各轴的回原方式。
+初始 `is_enabled=FALSE`，模式 1 沿用配套工程的 NC 标准回原。
+
+模式 2 使用 `axPositiveLimit`、`axNegativeLimit`、`axHomeSensor`，信号为 `TRUE` 表示触发。
+确认实轴的输入映射、极性、限位方向和安全运行许可后，在每根轴的配置里填入这四项，再开启 `is_enabled`。
+
+| 参数 | 用途 |
+| --- | --- |
+| `approach_direction` | 固定触边方向，`1` 正向、`-1` 负向 |
+| `jog_speed` | 现场确认的寻原低速，不能超过该轴最大速度 |
+| `max_travel` | 寻原总行程上限，含去程和回程，单位跟随 NC |
+| `search_timeout` | 从接单到确认设零的总时限 |
+
+该轴允许位置范围要包含 0。
+
+`FB_SensorHome` 先清除旧回原标志，再向触边方向的反方向搜索。越过原点传感器或遇到该方向的限位时先停稳，
+再沿固定方向进入原点传感器。朝行程内侧退回时，须确认该方向仍获驱动许可并释放停车锁才执行 `JOG`。
+遇双限位、传感器冲突或反向阶段到达另一端时退出。触发扫描记录 NC 实际位置，停稳后用制动位移修正坐标，
+使触发位置对应 0。
+
+排故时在 `MAIN.fbAxis1.sensor_home` 到 `MAIN.fbAxis4.sensor_home` 看 `state` 和 `error_id`。
+`F101` 参数未就绪，`F102` 轴未就绪，`F103` 信号冲突，`F104` 超时，`F105` 超出总行程，
+`F106` 方向或设零位置被限制，`F107` NC 校准失败，`F108` 中止。
+寻原未退出时本轴保持占用，控制权交接和轨迹启动须等退出。
+
 收段、拼表与轨迹执行仍在 `FB_FourAxisTrajectory` 内。整表数值预检已迁移到上位机 `WavePointValidator.Validate`；PLC 状态 10 仅检查配置和轴就绪，`F_TrajectoryPoint` 用于运行送点。
 
 ## 上位机功能入口与读写方向

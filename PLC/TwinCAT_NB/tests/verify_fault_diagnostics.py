@@ -132,7 +132,11 @@ class FaultDiagnosticChecks(unittest.TestCase):
                         axNegativeLimit=[None]+[chance() for _ in range(4)])
             values = dict(GVL_axis=data, GVL_motion=motion, GVL_sy=NS(axis=axes),
                           GVL_control=NS(xCanCommand=not chance(), nOwner=1))
+            for axis in range(1, 5):
+                values[f'fbAxis{axis}'] = NS(is_sensor_home_active=chance())
             program.run(values)
             self.assertEqual(values['xAbort'], values['nAbortReason'] != 0)
+            if any(values[f'fbAxis{axis}'].is_sensor_home_active for axis in range(1, 5)):
+                self.assertFalse(values['xAxesReady'])
 
 if __name__ == '__main__': unittest.main(verbosity=2)

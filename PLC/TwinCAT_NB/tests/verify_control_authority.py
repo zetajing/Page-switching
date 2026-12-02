@@ -230,7 +230,7 @@ class AxisInterlockChecks(unittest.TestCase):
                           xPositiveLimit=False, xNegativeLimit=False,
                           xConfigValid=True, xHoldPower=False, Axis=NS(Status=NS(
                               IoDataInvalid=invalid, Moving=False, Error=False, ExtSetPointGenEnabled=False)),
-                          rtReset=NS(Q=True), xStopRequest=False,
+                          rtReset=NS(Q=True), xStopRequest=False, is_sensor_home_active=False,
                           fbPower=NS(Status=True), fbStop=NS(Busy=False), fbReset=NS(Busy=False))
             program.run(values)
             self.assertEqual(values["xEnable"], not invalid)
