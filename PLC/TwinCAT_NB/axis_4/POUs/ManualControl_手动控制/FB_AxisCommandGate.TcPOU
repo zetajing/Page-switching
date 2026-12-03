@@ -16,7 +16,8 @@ VAR
 END_VAR
 VAR CONSTANT
     EmptyCommand : ST_AxisCommand := (xStart := FALSE, xStop := FALSE, jogz := FALSE,
-        jogf := FALSE, gohome := FALSE, reset := FALSE, lrJogSpeed := 0);
+        jogf := FALSE, gohome := FALSE, reset := FALSE, lrJogSpeed := 0,
+        xHomeWithOffset := FALSE, lrHomeOffset := 0);
 END_VAR]]></Declaration>
     <Implementation><ST><![CDATA[// 有授权时取一次本站邮箱；无授权或交接时用空命令。
 IF (nStation >= 1) AND (nStation <= 3) THEN
@@ -30,7 +31,12 @@ Data.xStart := Command.xStart;
 Data.xStop := xStop OR Command.xStop;
 Data.jogz := Command.jogz;
 Data.jogf := Command.jogf;
-Data.gohome := Command.gohome;
+Data.gohome := Command.gohome OR Command.xHomeWithOffset;
+// 普通回原优先，旧上位机不会带入邮箱里上一次的偏移值。
+Data.lrHomeOffset := 0;
+IF Command.xHomeWithOffset AND NOT Command.gohome THEN
+    Data.lrHomeOffset := Command.lrHomeOffset;
+END_IF
 Data.reset := Command.reset;
 Data.lrJogSpeed := Command.lrJogSpeed;
 ]]></ST></Implementation>

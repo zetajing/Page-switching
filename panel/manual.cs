@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Page_switching
 {
     public partial class Manual : UserControl
@@ -289,6 +291,45 @@ namespace Page_switching
             _ = StopActiveJogAsync();
             InvalidateJogSpeedLimit();
             UpdateSelectedAxisDetails();
+            LoadHomeOffset();
+        }
+
+        private void LoadHomeOffset()
+        {
+            try
+            {
+                double home_offset = AppSettings.ReadAxisHomeOffset(SelectedAxis.AxisNumber);
+                homeOffsetTextBox.Text = home_offset.ToString("G", CultureInfo.CurrentCulture);
+            }
+            catch (InvalidDataException ex)
+            {
+                homeOffsetTextBox.Clear();
+                ShowCommandResult("原点偏移读取失败：" + ex.Message);
+            }
+        }
+
+        private void SaveHomeOffsetButton_Click(object? sender, EventArgs e)
+        {
+            int axis_number = SelectedAxis.AxisNumber;
+            if (!double.TryParse(homeOffsetTextBox.Text, NumberStyles.Float,
+                    CultureInfo.CurrentCulture, out double home_offset)
+                || !double.IsFinite(home_offset))
+            {
+                ShowCommandResult("请输入有限的原点偏移数值，单位跟随 NC 轴。");
+                return;
+            }
+
+            try
+            {
+                // 保存只更新本站配置，偏移随下一次回原请求发送。
+                AppSettings.SaveAxisHomeOffset(axis_number, home_offset);
+                ShowCommandResult($"轴 {axis_number} 原点偏移已保存，下次模式 2 回原生效。");
+            }
+            catch (Exception ex)
+            {
+                AdsDiagnostics.RecordException("原点偏移保存", ex);
+                ShowCommandResult("原点偏移保存失败：" + ex.Message);
+            }
         }
 
         // 切轴或断线后先清除旧上限，等该轴自己的 PLC 参数读回再允许点动。
@@ -364,7 +405,9 @@ namespace Page_switching
         private async void HomeAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                homeAllButton, token => _axisService.HomeAllAsync(token), "全部轴回零请求已发送");
+                homeAllButton, token => _axisService.HomeAllAsync(
+                    _axisService.Axes.Select(axis => AppSettings.ReadAxisHomeOffset(axis.AxisNumber))
+                        .ToArray(), token), "全部轴回零请求已发送");
         }
 
         // 点击后触发四根轴的停止变量。
@@ -379,7 +422,8 @@ namespace Page_switching
         {
             Axis axis = SelectedAxis;
             await RunCommandAsync(
-                homeSelectedButton, token => axis.HomeAsync(token),
+                homeSelectedButton, token => axis.HomeAsync(
+                    AppSettings.ReadAxisHomeOffset(axis.AxisNumber), token),
                 $"轴 {axis.AxisNumber} 回零请求已发送");
         }
 

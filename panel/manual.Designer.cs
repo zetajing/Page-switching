@@ -70,6 +70,10 @@ namespace Page_switching
         private AntdUI.Button jogPositiveButton;
         private AntdUI.Label singleAxisSectionLabel;
         private AntdUI.Button homeSelectedButton;
+        private AntdUI.Label homeOffsetCaptionLabel;
+        private TableLayoutPanel homeOffsetEditor;
+        private TextBox homeOffsetTextBox;
+        private AntdUI.Button saveHomeOffsetButton;
         private AntdUI.Button stopSelectedButton;
         private AntdUI.Label helperLabel;
 
@@ -152,6 +156,10 @@ namespace Page_switching
             singleAxisSectionLabel = new AntdUI.Label();
             singleAxisButtonsPanel = new FlowLayoutPanel();
             homeSelectedButton = new AntdUI.Button();
+            homeOffsetCaptionLabel = new AntdUI.Label();
+            homeOffsetEditor = new TableLayoutPanel();
+            homeOffsetTextBox = new TextBox();
+            saveHomeOffsetButton = new AntdUI.Button();
             stopSelectedButton = new AntdUI.Button();
             helperLabel = new AntdUI.Label();
             controlGroupCaption = new AntdUI.Label();
@@ -934,12 +942,14 @@ namespace Page_switching
             controlLayout.Controls.Add(jogButtonsPanel, 0, 6);
             controlLayout.Controls.Add(singleAxisSectionLabel, 0, 7);
             controlLayout.Controls.Add(singleAxisButtonsPanel, 0, 8);
-            controlLayout.Controls.Add(helperLabel, 0, 9);
+            controlLayout.Controls.Add(homeOffsetCaptionLabel, 0, 9);
+            controlLayout.Controls.Add(homeOffsetEditor, 1, 9);
+            controlLayout.Controls.Add(helperLabel, 0, 10);
             controlLayout.Dock = DockStyle.Fill;
             controlLayout.Location = new Point(14, 42);
             controlLayout.Margin = new Padding(2);
             controlLayout.Name = "controlLayout";
-            controlLayout.RowCount = 10;
+            controlLayout.RowCount = 11;
             controlLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             controlLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
             controlLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
@@ -949,9 +959,40 @@ namespace Page_switching
             controlLayout.RowStyles.Add(new RowStyle());
             controlLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
             controlLayout.RowStyles.Add(new RowStyle());
+            controlLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             controlLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             controlLayout.Size = new Size(467, 528);
             controlLayout.TabIndex = 0;
+            // homeOffsetCaptionLabel
+            homeOffsetCaptionLabel.Dock = DockStyle.Fill;
+            homeOffsetCaptionLabel.Font = new Font("Microsoft YaHei UI", 9F);
+            homeOffsetCaptionLabel.ForeColor = Color.FromArgb(71, 85, 105);
+            homeOffsetCaptionLabel.Name = "homeOffsetCaptionLabel";
+            homeOffsetCaptionLabel.Text = "原点偏移（NC 轴单位）";
+            // homeOffsetEditor
+            homeOffsetEditor.ColumnCount = 2;
+            homeOffsetEditor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            homeOffsetEditor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82F));
+            homeOffsetEditor.Controls.Add(homeOffsetTextBox, 0, 0);
+            homeOffsetEditor.Controls.Add(saveHomeOffsetButton, 1, 0);
+            homeOffsetEditor.Dock = DockStyle.Fill;
+            homeOffsetEditor.Margin = new Padding(0);
+            homeOffsetEditor.Name = "homeOffsetEditor";
+            homeOffsetEditor.RowCount = 1;
+            homeOffsetEditor.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            // homeOffsetTextBox
+            homeOffsetTextBox.AccessibleName = "原点偏移（NC 轴单位）";
+            homeOffsetTextBox.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            homeOffsetTextBox.Name = "homeOffsetTextBox";
+            homeOffsetTextBox.Text = "0";
+            // saveHomeOffsetButton
+            saveHomeOffsetButton.Dock = DockStyle.Fill;
+            saveHomeOffsetButton.BorderWidth = 1F;
+            saveHomeOffsetButton.DefaultBack = Color.FromArgb(248, 250, 252);
+            saveHomeOffsetButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
+            saveHomeOffsetButton.Name = "saveHomeOffsetButton";
+            saveHomeOffsetButton.Text = "保存偏移";
+            saveHomeOffsetButton.Click += SaveHomeOffsetButton_Click;
             // 
             // selectedAxisCaptionLabel
             // 

@@ -23,7 +23,8 @@ class ScanTimer:
 
 def empty_commands():
     return {i: NS(xStart=False, xStop=False, jogz=False, jogf=False,
-                  gohome=False, reset=False, lrJogSpeed=0) for i in range(1, 5)}
+                  gohome=False, reset=False, lrJogSpeed=0, xHomeWithOffset=False)
+            for i in range(1, 5)}
 
 
 class AuthorityFixture:

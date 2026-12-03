@@ -41,7 +41,8 @@ IF nOwner <> 0 THEN
         FOR j := 1 TO 4 DO
             xLocked := xLocked OR GVL_control.aStation[nOwner].aAxis[j].jogz
                 OR GVL_control.aStation[nOwner].aAxis[j].jogf
-                OR GVL_control.aStation[nOwner].aAxis[j].gohome;
+                OR GVL_control.aStation[nOwner].aAxis[j].gohome
+                OR GVL_control.aStation[nOwner].aAxis[j].xHomeWithOffset;
         END_FOR
         xLocked := xLocked OR GVL_control.aStation[nOwner].xWaveSession
             OR ((GVL_motion.nCommandStation = nOwner) AND GVL_motion.xStart);

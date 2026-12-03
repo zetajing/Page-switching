@@ -52,7 +52,9 @@ class SensorHome:
             state=0, error_id=0, active_timeout=0, is_start=False, is_reset=False,
             is_cancelled=False, is_stopped=True, is_stop_locked=False,
             is_jogging=False, is_homed=True,
-            is_reference_done=False, has_reference_error=False, is_positive_limit=False,
+            is_reference_done=False, has_reference_error=False, is_standard_home_done=False,
+            is_offset_done=False, has_offset_error=False, is_reference_incomplete=False,
+            home_offset=0, position_tolerance=0.01, is_positive_limit=False,
             is_negative_limit=False, is_home_sensor=False, can_jog_forward=True,
             can_jog_backward=True, actual_position=10, max_velocity=5,
             min_position=-20, max_position=20, ABS=abs,
@@ -65,6 +67,9 @@ class SensorHome:
             ProbeForCam=lambda: self.run_method("ProbeForCam"),
             ApproachCam=lambda: self.run_method("ApproachCam"),
             WaitForZero=lambda: self.run_method("WaitForZero"),
+            ConfirmZero=lambda: self.run_method("ConfirmZero"),
+            MoveOffset=lambda: self.run_method("MoveOffset"),
+            WaitForOffsetStop=lambda: self.run_method("WaitForOffsetStop"),
             JogInDirection=lambda is_forward: self.run_method("JogInDirection", is_forward=is_forward),
             AbortSearch=lambda reason: self.run_method("AbortSearch", reason=reason),
         ))
@@ -95,9 +100,19 @@ class SensorHome:
         self.scan(is_reference_done=True, is_homed=False)
         return self.scan(is_reference_done=False)
 
+    def begin_offset(self, home_offset):
+        self.begin_probe(is_home_sensor=True, home_offset=home_offset)
+        self.scan(is_home_sensor=False, is_stopped=False)
+        self.scan(is_stopped=True)
+        self.scan()
+        self.scan(is_stopped=False, is_home_sensor=True, is_jogging=True)
+        self.scan(is_stopped=True, is_jogging=False)
+        self.scan()
+        return self.scan(is_reference_done=True, is_homed=True, actual_position=0)
+
 
 class SensorHomeChecks(unittest.TestCase):
-    def test_turn_after_cam_and_use_edge_position_for_zero(self):
+    def test_turn_after_cam_and_zero_only_after_stop(self):
         for direction in (-1, 1):
             with self.subTest(approach_direction=direction):
                 home = SensorHome(direction)
@@ -117,9 +132,44 @@ class SensorHomeChecks(unittest.TestCase):
                 home.scan(is_stopped=True, is_jogging=False, actual_position=10 + direction / 2)
                 values = home.scan()
                 self.assertTrue(values["is_set_reference"])
-                self.assertAlmostEqual(values["reference_position"], direction / 4)
+                self.assertFalse(values["is_move_offset"])
                 values = home.scan(is_reference_done=True, is_homed=True)
                 self.assertFalse(values["is_busy"])
+                self.assertFalse(values["is_reference_incomplete"])
+
+    def test_moves_signed_offset_between_two_zero_requests(self):
+        for home_offset in (-5, 5):
+            with self.subTest(home_offset=home_offset):
+                home = SensorHome()
+                values = home.begin_offset(home_offset)
+                self.assertTrue(values["is_set_reference"])
+                self.assertTrue(values["is_reference_incomplete"])
+                self.assertFalse(values["is_move_offset"])
+                values = home.scan(is_reference_done=False, home_offset=12)
+                self.assertTrue(values["is_move_offset"])
+                self.assertFalse(values["is_set_reference"])
+                self.assertEqual(values["offset_position"], home_offset)
+                done = home.scan(is_offset_done=True, is_stopped=False,
+                                 actual_position=home_offset)
+                self.assertFalse(done["is_set_reference"])
+                home.scan(is_stopped=True)
+                values = home.scan()
+                self.assertTrue(values["is_set_reference"])
+                self.assertFalse(values["is_move_offset"])
+                values = home.scan(is_reference_done=True, actual_position=0)
+                self.assertFalse(values["is_busy"] or values["is_reference_incomplete"])
+
+    def test_failed_offset_cannot_become_homed_by_alarm_reset(self):
+        home = SensorHome()
+        home.begin_offset(5)
+        home.scan(is_reference_done=False)
+        values = home.scan(is_stopped=False, is_positive_limit=True)
+        self.assertEqual(values["error_id"], values["ERROR_OFFSET"])
+        self.assertFalse(values["is_move_offset"] or values["is_set_reference"])
+        home.scan(is_stopped=True)
+        values = home.scan(is_reset=True)
+        self.assertEqual(values["error_id"], 0)
+        self.assertTrue(values["is_reference_incomplete"])
 
     def test_limit_turn_waits_for_stop_and_only_retreats_inwards(self):
         home = SensorHome()

@@ -12,6 +12,9 @@ VAR_INPUT
     is_homed : BOOL;
     is_reference_done : BOOL;
     has_reference_error : BOOL;
+    is_standard_home_done : BOOL;
+    is_offset_done : BOOL;
+    has_offset_error : BOOL;
     is_positive_limit : BOOL;
     is_negative_limit : BOOL;
     is_home_sensor : BOOL;
@@ -21,6 +24,8 @@ VAR_INPUT
     max_velocity : LREAL;
     min_position : LREAL;
     max_position : LREAL;
+    home_offset : LREAL;
+    position_tolerance : LREAL;
 END_VAR
 VAR_IN_OUT CONSTANT
     settings : ST_SensorHomeConfig;
@@ -33,8 +38,10 @@ VAR_OUTPUT
     can_release_limit_stop : BOOL;
     is_reset_reference : BOOL;
     is_set_reference : BOOL;
+    is_move_offset : BOOL;
+    is_reference_incomplete : BOOL;
     jog_speed : LREAL;
-    reference_position : LREAL;
+    offset_position : LREAL;
     error_id : UDINT;
 END_VAR
 VAR CONSTANT
@@ -45,6 +52,9 @@ VAR CONSTANT
     APPROACH : USINT := 40;
     WAIT_ZERO : USINT := 50;
     SET_ZERO : USINT := 60;
+    MOVE_OFFSET : USINT := 70;
+    WAIT_OFFSET_STOP : USINT := 75;
+    SET_FINAL_ZERO : USINT := 80;
     ABORTING : USINT := 90;
     ERROR_SETTINGS : UDINT := 16#F101;
     ERROR_NOT_READY : UDINT := 16#F102;
@@ -54,6 +64,7 @@ VAR CONSTANT
     ERROR_DIRECTION : UDINT := 16#F106;
     ERROR_REFERENCE : UDINT := 16#F107;
     ERROR_CANCELLED : UDINT := 16#F108;
+    ERROR_OFFSET : UDINT := 16#F109;
     MAX_POSITION_VALUE : LREAL := 1.0E12;
 END_VAR
 VAR
@@ -63,7 +74,6 @@ VAR
     max_travel : LREAL;
     travelled : LREAL;
     previous_position : LREAL;
-    edge_position : LREAL;
     is_approach_forward : BOOL;
     has_seen_cam : BOOL;
 END_VAR]]></Declaration>
@@ -72,12 +82,14 @@ is_jog_forward := FALSE;
 is_jog_backward := FALSE;
 is_reset_reference := FALSE;
 is_set_reference := FALSE;
+is_move_offset := FALSE;
 watchdog(IN := (state <> IDLE) AND (state <> ABORTING), PT := active_timeout);
 IF (state <> IDLE) AND (state <> ABORTING) THEN CheckRun(); END_IF
 
 CASE state OF
     IDLE:
         IF is_reset THEN error_id := 0; END_IF
+        IF is_standard_home_done THEN is_reference_incomplete := FALSE; END_IF
         IF is_start THEN StartSearch(); END_IF
     RESET_REFERENCE:
         ResetReference();
@@ -94,8 +106,13 @@ CASE state OF
     WAIT_ZERO:
         WaitForZero();
     SET_ZERO:
-        is_set_reference := TRUE;
-        IF is_reference_done AND is_homed THEN state := IDLE; END_IF
+        ConfirmZero();
+    MOVE_OFFSET:
+        MoveOffset();
+    WAIT_OFFSET_STOP:
+        WaitForOffsetStop();
+    SET_FINAL_ZERO:
+        ConfirmZero();
     ABORTING:
         IF is_stopped THEN state := IDLE; END_IF
 END_CASE
@@ -123,6 +140,16 @@ IF is_cancelled OR NOT is_stopped OR NOT (ABS(actual_position) < MAX_POSITION_VA
     error_id := ERROR_NOT_READY;
     RETURN;
 END_IF
+IF NOT ((home_offset >= min_position) AND (home_offset <= max_position)
+    AND (ABS(home_offset) <= settings.max_travel)) THEN
+    error_id := ERROR_OFFSET;
+    RETURN;
+END_IF
+IF (home_offset <> 0) AND NOT ((position_tolerance > 0)
+    AND (position_tolerance < MAX_POSITION_VALUE)) THEN
+    error_id := ERROR_OFFSET;
+    RETURN;
+END_IF
 IF (is_positive_limit AND is_negative_limit)
     OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
     error_id := ERROR_SENSORS;
@@ -136,6 +163,8 @@ is_approach_forward := settings.approach_direction = 1;
 has_seen_cam := is_home_sensor;
 previous_position := actual_position;
 travelled := 0;
+offset_position := home_offset;
+is_reference_incomplete := TRUE;
 // 搜索中断后旧的 NC 回原标志不能被当作这次成功。
 state := RESET_REFERENCE;
 ]]></ST></Implementation>
@@ -157,13 +186,19 @@ IF is_reference_done AND NOT is_homed THEN state := PROBE; END_IF
       <Implementation><ST><![CDATA[IF is_cancelled THEN AbortSearch(ERROR_CANCELLED); RETURN; END_IF
 IF has_reference_error THEN AbortSearch(ERROR_REFERENCE); RETURN; END_IF
 IF watchdog.Q THEN AbortSearch(ERROR_TIMEOUT); RETURN; END_IF
+IF (state >= MOVE_OFFSET) AND (state <= SET_FINAL_ZERO) THEN
+    IF has_offset_error OR is_positive_limit OR is_negative_limit THEN
+        AbortSearch(ERROR_OFFSET);
+        RETURN;
+    END_IF
+END_IF
 IF (is_positive_limit AND is_negative_limit)
     OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
     AbortSearch(ERROR_SENSORS);
     RETURN;
 END_IF
-// 设参考位置会改变 NC 坐标，行程只累计到设坐标前。
-IF state = SET_ZERO THEN RETURN; END_IF
+// 两次设零都是坐标跳变，不能计入实走行程。
+IF (state = SET_ZERO) OR (state = SET_FINAL_ZERO) THEN RETURN; END_IF
 travelled := travelled + ABS(actual_position - previous_position);
 previous_position := actual_position;
 IF NOT (travelled <= max_travel) THEN AbortSearch(ERROR_TRAVEL); END_IF
@@ -194,9 +229,8 @@ JogInDirection(NOT is_approach_forward);
     RETURN;
 END_IF
 IF is_home_sensor THEN
-    // 转向前已确认原点开关断开，只接收低速运行中采到的触发位置。
+    // 转向前已确认开关断开，本次触发只用于停轴，零点在停稳后设置。
     IF NOT is_jogging THEN AbortSearch(ERROR_SENSORS); RETURN; END_IF
-    edge_position := actual_position;
     state := WAIT_ZERO;
     RETURN;
 END_IF
@@ -224,13 +258,48 @@ END_IF
     RETURN;
 END_IF
 IF NOT is_stopped THEN RETURN; END_IF
-// 用触发扫描记录的位置补偿制动距离，触发沿对应 0。
-reference_position := actual_position - edge_position;
-IF (reference_position >= min_position) AND (reference_position <= max_position) THEN
-    state := SET_ZERO;
-ELSE
-    AbortSearch(ERROR_DIRECTION);
+state := SET_ZERO;
+]]></ST></Implementation>
+    </Method>
+    <Method Name="ConfirmZero" Id="{7B7C1662-EAF0-4912-B861-9BB22AE13BA5}">
+      <Declaration><![CDATA[METHOD PRIVATE ConfirmZero]]></Declaration>
+      <Implementation><ST><![CDATA[is_set_reference := TRUE;
+IF NOT (is_reference_done AND is_homed) THEN RETURN; END_IF
+IF offset_position <> 0 THEN
+    // 先等 NC 读回新坐标，再开始绝对定位，避免拿旧坐标计算偏移行程。
+    IF NOT (ABS(actual_position) <= position_tolerance) THEN RETURN; END_IF
 END_IF
+IF (state = SET_ZERO) AND (offset_position <> 0) THEN
+    previous_position := actual_position;
+    state := MOVE_OFFSET;
+ELSE
+    is_reference_incomplete := FALSE;
+    state := IDLE;
+END_IF
+]]></ST></Implementation>
+    </Method>
+    <Method Name="MoveOffset" Id="{037BE158-E2D9-4858-AF92-8572D7D7B219}">
+      <Declaration><![CDATA[METHOD PRIVATE MoveOffset]]></Declaration>
+      <Implementation><ST><![CDATA[IF is_offset_done THEN
+    state := WAIT_OFFSET_STOP;
+    RETURN;
+END_IF
+IF (offset_position > actual_position AND NOT can_jog_forward)
+    OR (offset_position < actual_position AND NOT can_jog_backward) THEN
+    AbortSearch(ERROR_OFFSET);
+    RETURN;
+END_IF
+is_move_offset := NOT is_stop_locked;
+]]></ST></Implementation>
+    </Method>
+    <Method Name="WaitForOffsetStop" Id="{2233D58E-87DD-4B88-B078-FB7711326DBD}">
+      <Declaration><![CDATA[METHOD PRIVATE WaitForOffsetStop]]></Declaration>
+      <Implementation><ST><![CDATA[IF NOT is_stopped THEN RETURN; END_IF
+IF NOT (ABS(actual_position - offset_position) <= position_tolerance) THEN
+    AbortSearch(ERROR_OFFSET);
+    RETURN;
+END_IF
+state := SET_FINAL_ZERO;
 ]]></ST></Implementation>
     </Method>
     <Method Name="AbortSearch" Id="{E8CF8FB2-4817-41CF-BA17-6407ECDCB167}">

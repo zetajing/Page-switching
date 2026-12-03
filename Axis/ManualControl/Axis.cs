@@ -71,6 +71,9 @@ public sealed class Axis
         return _axisService.HomeAxisAsync(AxisNumber, cancellationToken);
     }
 
+    internal Task HomeAsync(double home_offset, CancellationToken token) =>
+        _axisService.HomeAxisAsync(AxisNumber, home_offset, token);
+
     // 请求本轴停止；是否已经停稳仍查看实际反馈。
     public Task StopAsync(CancellationToken cancellationToken)
     {

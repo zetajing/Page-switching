@@ -49,6 +49,7 @@ internal static class Program
         var selectedStatus = Field<AntdUI.Label>(page, "selectedStatusLabel");
         var axis1Status = Field<AntdUI.Label>(page, "axis1StatusLabel");
         var statusSelector = Field<AntdUI.Select>(page, "axisSelector");
+        CheckHomeOffsetEditor(page, service, statusSelector);
         Check(selectedStatus.Text == "就绪", "旧 PLC 缺少运动诊断时保留原状态。");
         axis1Feedback.IsMoving = true;
         axis2Feedback.IsMoving = false;
@@ -386,6 +387,27 @@ internal static class Program
         Console.WriteLine($"Manual UI checks: {_checks} assertions passed; fake service only, no PLC connection.");
     }
 
+    private static void CheckHomeOffsetEditor(Manual page, AxisService service, AntdUI.Select selector)
+    {
+        var input = Field<TextBox>(page, "homeOffsetTextBox");
+        var save = Field<AntdUI.Button>(page, "saveHomeOffsetButton");
+        var home = Field<AntdUI.Button>(page, "homeSelectedButton");
+        int command_calls = service.CommandCalls;
+        Check(input.Text == "0", "旧配置首次显示零偏移");
+        input.Text = "-5";
+        Invoke(page, "SaveHomeOffsetButton_Click", save, EventArgs.Empty);
+        selector.SelectedIndex = 1;
+        Check(input.Text == "0", "切轴时显示各自的偏移");
+        input.Text = "8";
+        Invoke(page, "SaveHomeOffsetButton_Click", save, EventArgs.Empty);
+        selector.SelectedIndex = 0;
+        Check(input.Text == "-5" && service.CommandCalls == command_calls,
+            "保存偏移不会发运动命令，切回后仍显示本轴值");
+        Invoke(page, "HomeSelectedButton_Click", home, EventArgs.Empty);
+        PumpUntil(() => !Field<bool>(page, "_commandInProgress"));
+        Check(service.LastHomeOffset == -5, "本轴回零使用已保存的偏移");
+    }
+
     private static TaskCompletionSource Pending() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static T Field<T>(object target, string name) =>
         (T)(target.GetType().GetField(name, Private) ?? throw new Exception("找不到字段：" + name)).GetValue(target)!;
@@ -423,6 +445,15 @@ internal static class Program
 
 namespace Page_switching
 {
+    internal static class AppSettings
+    {
+        private static readonly Dictionary<int, double> HomeOffsets = new();
+        public static double ReadAxisHomeOffset(int axis_number) =>
+            HomeOffsets.GetValueOrDefault(axis_number);
+        public static void SaveAxisHomeOffset(int axis_number, double home_offset) =>
+            HomeOffsets[axis_number] = home_offset;
+    }
+
     // 测试替身只有内存计数和受控任务，不含 ADS 客户端或网络连接。
     public sealed class AxisServiceOptions
     {
@@ -444,6 +475,7 @@ namespace Page_switching
         public double MaximumPosition => 20;
         public string Unit => "原始单位";
         public int CommandCalls { get; private set; }
+        public double LastHomeOffset { get; private set; }
         public int JogStarts { get; private set; }
         public int JogStops { get; private set; }
         public int JogConfirmationCalls { get; private set; }
@@ -478,6 +510,13 @@ namespace Page_switching
         public Task DisableAllAsync(CancellationToken token) => AcceptCommand();
         public Task ResetAlarmsAsync(CancellationToken token) => AcceptCommand();
         public Task HomeAllAsync(CancellationToken token) => AcceptCommand();
+        public Task HomeAllAsync(IReadOnlyList<double> home_offsets, CancellationToken token) =>
+            AcceptCommand();
+        internal Task HomeAxisWithOffset(double home_offset)
+        {
+            LastHomeOffset = home_offset;
+            return AcceptCommand();
+        }
         internal Task AcceptCommand() { CommandCalls++; return CommandTask; }
         public Task StopAllAsync(CancellationToken token) { AllStopCalls++; return AllStopTask; }
         internal Task StopAxis(int axisNumber)
@@ -527,6 +566,8 @@ namespace Page_switching
         public AxisSnapshot Snapshot { get; }
         public bool CanControl => _service.CanControlAll;
         public Task HomeAsync(CancellationToken token) => _service.AcceptCommand();
+        public Task HomeAsync(double home_offset, CancellationToken token) =>
+            _service.HomeAxisWithOffset(home_offset);
         public Task StopAsync(CancellationToken token) => _service.StopAxis(AxisNumber);
         public Task JogAsync(bool positive, bool start, double speed, CancellationToken token) => _service.Jog(AxisNumber, positive, start, speed, token);
     }

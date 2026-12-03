@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -29,6 +30,22 @@ internal static class AppSettings
     {
         lock (Sync)
             return (Current[key] as JsonValue)?.ToString();
+    }
+
+    internal static double ReadAxisHomeOffset(int axis_number)
+    {
+        string? value = Read($"Axis{axis_number}HomeOffset");
+        if (value is null) return 0; // 旧配置没有偏移字段时仍按零偏移回原。
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                out double home_offset) && double.IsFinite(home_offset)) return home_offset;
+        throw new InvalidDataException($"轴 {axis_number} 的原点偏移须是有限数值。");
+    }
+
+    internal static void SaveAxisHomeOffset(int axis_number, double home_offset)
+    {
+        if (!double.IsFinite(home_offset))
+            throw new ArgumentOutOfRangeException(nameof(home_offset));
+        Save(($"Axis{axis_number}HomeOffset", home_offset));
     }
 
     // ADS 启动保留同一份参数快照；单项读取直接使用 Read。

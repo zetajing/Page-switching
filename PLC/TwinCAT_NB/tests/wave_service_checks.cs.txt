@@ -118,12 +118,40 @@ internal static class Program
         Check(model.MotionWrites == 0, "timing diagnostics never write any motion command");
     }
 
+    static async Task CheckHomeOffsetsAsync()
+    {
+        var model = AdsClient.Model = new FakePlc();
+        model.SensorHomeAxes.Add(1);
+        using var service = NewService(Options());
+        var token = CancellationToken.None;
+        await service.ConnectAsync(token);
+        await Until(() => service.HasControlAuthority);
+        await service.HomeAllAsync(new double[] { -5, 8, 0, 0 }, token);
+        var writes = model.HomeWrites;
+        Check(writes.Count == 9 && writes[0].Address.EndsWith("aAxis[1].lrHomeOffset")
+            && writes[0].Value is -5d, "signed mode 2 offset is staged before the home pulse");
+        Check(writes[1].Address.EndsWith("aAxis[1].xHomeWithOffset") && writes[1].Value is true
+            && writes[5].Address == writes[1].Address && writes[5].Value is false,
+            "offset command is pulsed and cleared on the original axis");
+        Check(writes[2].Address.EndsWith("aAxis[2].gohome") && writes[2].Value is true,
+            "mode 1 keeps the original command despite a locally saved offset");
+        writes.Clear();
+        await service.HomeAxisAsync(1, 0, token);
+        Check(writes.Count == 2 && writes.All(write => write.Address.EndsWith("aAxis[1].gohome")),
+            "zero offset uses the legacy command and never reuses an earlier offset");
+        writes.Clear();
+        model.OffsetCommandPending = true;
+        await Reject(() => service.HomeAxisAsync(1, -2, token), "home offset request still pending");
+        Check(writes.Count == 0, "pending offset request cannot get its parameter overwritten");
+    }
+
     static async Task Main()
     {
         var temp = Path.GetTempFileName();
         try
         {
             await CheckManualJogLimitsAsync();
+            await CheckHomeOffsetsAsync();
             await CheckAdsTimingAsync();
             string FileText(int count = 4, string dt = "0.002", string header = "OldSignal", string? data = null)
                 => header + "\n" + count + "\n" + dt + "\n1\n1\n1\n0\n0\n0\n" + (data ?? "1,999\n1,999\n2,999\n2,999\n");
@@ -706,6 +734,9 @@ namespace InduLink.Protocols.Ads
             if (request.Address.EndsWith(".lrJogSpeed") || request.Address.EndsWith(".jogz") || request.Address.EndsWith(".jogf"))
                 Model.JogWriteCalls.Add(request);
             token.ThrowIfCancellationRequested();
+            if (request.Address.EndsWith(".lrHomeOffset")
+                || request.Address.EndsWith(".xHomeWithOffset") || request.Address.EndsWith(".gohome"))
+                Model.HomeWrites.Add(request);
             lock (Model) Model.Write(request);
             if (request.Address.EndsWith(".lrJogSpeed")) Model.CancelAfterJogSpeedWrite?.Cancel();
             return Task.CompletedTask;
@@ -728,6 +759,16 @@ namespace InduLink.Protocols.Ads
         public async Task<T> ReadAnyAsync<T>(string symbol, int[]? args = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (typeof(T) == typeof(bool))
+            {
+                if (symbol.EndsWith(".xHomeWithOffset")) return (T)(object)Model.OffsetCommandPending;
+                if (symbol.StartsWith("GVL_motion.aSensorHome["))
+                {
+                    bool enabled = Model.SensorHomeAxes.Any(axis =>
+                        symbol == $"GVL_motion.aSensorHome[{axis}].is_enabled");
+                    return (T)(object)enabled;
+                }
+            }
             if (typeof(T) == typeof(double))
             {
                 Model.JogLimitReads++;
@@ -789,6 +830,9 @@ namespace InduLink.Protocols.Ads
             Axis3 = new() { FeedbackValid = true }, Axis4 = new() { FeedbackValid = true }
         };
         public bool InvalidConfigRead, BlockConfigRead;
+        public readonly HashSet<int> SensorHomeAxes = new();
+        public readonly List<WriteRequest> HomeWrites = new();
+        public bool OffsetCommandPending;
         public int JogLimitReads;
         public readonly List<WriteRequest> JogWriteCalls = new();
         public CancellationTokenSource? CancelAfterJogLimitRead, CancelAfterJogSpeedWrite;

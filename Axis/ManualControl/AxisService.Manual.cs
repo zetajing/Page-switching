@@ -8,6 +8,8 @@ public sealed partial class AxisService
 {
     // 保留手动页原有速度上限；各轴还受 PLC 实际配置约束。
     public const int ManualJogSpeedCeiling = 180;
+    private const int MANUAL_PULSE_MILLISECONDS = 50;
+    private const int HOME_PREPARATION_TIMEOUT_MILLISECONDS = 1000;
 
     // 单轴和全轴使用同一份设备许可，按钮只额外核对各自所需的地址。
     private bool can_control_manually => !WaveOperationActive && IsConnected && HasControlAuthority;
@@ -132,6 +134,14 @@ public sealed partial class AxisService
         return PulseAllAsync(command_symbols, cancellationToken);
     }
 
+    internal Task HomeAllAsync(IReadOnlyList<double> home_offsets, CancellationToken token)
+    {
+        if (home_offsets.Count != _options.AxisSymbols.Count)
+            throw new ArgumentException("原点偏移数量必须与轴数一致。", nameof(home_offsets));
+        if (home_offsets.All(static offset => offset == 0)) return HomeAllAsync(token);
+        return PulseHomeAsync(1, home_offsets, token);
+    }
+
     // 将四根轴的 StopCommand 置位 50 毫秒后复位。
     public Task StopAllAsync(CancellationToken cancellationToken)
     {
@@ -145,6 +155,88 @@ public sealed partial class AxisService
     {
         ValidateAxisNumber(axisNumber);
         return PulseAxisAsync(axisNumber, _options.AxisSymbols[axisNumber - 1].HomeCommand, cancellationToken);
+    }
+
+    internal Task HomeAxisAsync(int axis_number, double home_offset, CancellationToken token)
+    {
+        ValidateAxisNumber(axis_number);
+        if (home_offset == 0) return HomeAxisAsync(axis_number, token);
+        return PulseHomeAsync(axis_number, new[] { home_offset }, token);
+    }
+
+    private async Task PulseHomeAsync(int first_axis, IReadOnlyList<double> home_offsets,
+        CancellationToken token)
+    {
+        ThrowIfDisposed();
+        await _operationGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var client = GetManualCommandClient();
+            string[] symbols;
+            // 回原准备限时，避免参数读取长时间占住停止和心跳共用的 ADS 锁。
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                deadline.CancelAfter(HOME_PREPARATION_TIMEOUT_MILLISECONDS);
+                try
+                {
+                    symbols = await StageHomeOffsetsAsync(client, first_axis, home_offsets,
+                        deadline.Token).ConfigureAwait(false);
+                    deadline.Token.ThrowIfCancellationRequested();
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested
+                    && !token.IsCancellationRequested)
+                {
+                    throw new TimeoutException("原点偏移准备超时，回原命令尚未发送。");
+                }
+            }
+            // 读参期间可能已失去控制权，提交运动请求前再核对一次。
+            await SendManualPulseAsync(GetManualCommandClient(), symbols, token)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    private async Task<string[]> StageHomeOffsetsAsync(AdsClient client, int first_axis,
+        IReadOnlyList<double> home_offsets, CancellationToken token)
+    {
+        var symbols = new string[home_offsets.Count];
+        var writes = new List<WriteRequest>();
+        for (int index = 0; index < symbols.Length; index++)
+        {
+            int axis_number = first_axis + index;
+            double home_offset = home_offsets[index];
+            if (!double.IsFinite(home_offset))
+                throw new ArgumentException($"轴 {axis_number} 的原点偏移必须是有限数值。");
+
+            string home_symbol = _options.AxisSymbols[axis_number - 1].HomeCommand;
+            symbols[index] = home_symbol;
+            string mode_symbol = $"GVL_motion.aSensorHome[{axis_number}].is_enabled";
+            if (home_offset == 0 || !await client.ReadAnyAsync<bool>(mode_symbol,
+                    cancellationToken: token).ConfigureAwait(false)) continue;
+
+            string mailbox = $"{StationPrefix}.aAxis[{axis_number}]";
+            // 仅使用确认属于本站、本轴的邮箱，不能绕过自定义回原地址误发另一轴。
+            if (!string.Equals(home_symbol, mailbox + ".gohome",
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"轴 {axis_number} 的回原地址不支持带偏移请求。");
+
+            string offset_command = mailbox + ".xHomeWithOffset";
+            if (await client.ReadAnyAsync<bool>(offset_command, cancellationToken: token)
+                    .ConfigureAwait(false))
+                throw new InvalidOperationException($"轴 {axis_number} 的带偏移回原请求尚未清除。");
+
+            symbols[index] = offset_command;
+            writes.Add(new WriteRequest(client.DeviceId, mailbox + ".lrHomeOffset",
+                DataType.Double, home_offset));
+        }
+
+        // 先写完所有偏移再发回原脉冲，读参或写参失败时没有新的运动请求。
+        if (writes.Count > 0)
+            await client.WriteManyAsync(writes, token).ConfigureAwait(false);
+        return symbols;
     }
 
     // 触发指定轴的 StopCommand，使该轴停止运动。
@@ -307,53 +399,63 @@ public sealed partial class AxisService
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
-            RequireControlAuthority();
-            if (WaveOperationActive)
-            {
-                throw new InvalidOperationException("造波会话进行中，请先停止造波再手动操作。");
-            }
-            var setRequests = CreateWriteRequests(client, symbols, true);
-            var resetRequests = CreateWriteRequests(client, symbols, false);
-            Exception? commandError = null; // 撤销也失败时，仍须保留最初的提交或取消原因。
-            try
-            {
-                await client.WriteManyAsync(setRequests, cancellationToken).ConfigureAwait(false);
-                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                commandError = ex;
-                if (ex is OperationCanceledException)
-                {
-                    throw;
-                }
-                commandError = new InvalidOperationException(
-                    $"手动命令提交失败（{string.Join(", ", symbols)}）：{AdsDiagnostics.DescribeException(ex)}", ex);
-                throw commandError;
-            }
-            finally
-            {
-                // 置位可能部分成功；即使取消，也按原轴顺序尝试复位，超时由 ADS 客户端控制。
-                try
-                {
-                    await client.WriteManyAsync(resetRequests, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    var resetError = new InvalidOperationException(
-                        $"撤销手动命令失败（{string.Join(", ", symbols)}）：{AdsDiagnostics.DescribeException(ex)}；请核对 PLC 请求位和轴状态。", ex);
-                    if (commandError is not null)
-                    {
-                        throw new AggregateException(commandError.Message + "；" + resetError.Message, commandError, resetError);
-                    }
-                    throw resetError;
-                }
-            }
+            await SendManualPulseAsync(GetManualCommandClient(), symbols, cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {
             _operationGate.Release();
+        }
+    }
+
+    // 调用者持有 ADS 锁，状态检查和写入使用同一条控制连接。
+    private AdsClient GetManualCommandClient()
+    {
+        var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+        RequireControlAuthority();
+        if (WaveOperationActive)
+            throw new InvalidOperationException("造波会话进行中，请先停止造波再手动操作。");
+        return client;
+    }
+
+    private static async Task SendManualPulseAsync(AdsClient client, IReadOnlyList<string> symbols,
+        CancellationToken token)
+    {
+        var set_requests = CreateWriteRequests(client, symbols, true);
+        var reset_requests = CreateWriteRequests(client, symbols, false);
+        string addresses = string.Join(", ", symbols);
+        Exception? command_error = null;
+        try
+        {
+            await client.WriteManyAsync(set_requests, token).ConfigureAwait(false);
+            await Task.Delay(MANUAL_PULSE_MILLISECONDS, token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            command_error = ex;
+            if (ex is OperationCanceledException) throw;
+            command_error = new InvalidOperationException(
+                $"手动命令提交失败（{addresses}）：{AdsDiagnostics.DescribeException(ex)}", ex);
+            throw command_error;
+        }
+        finally
+        {
+            // 置位可能部分成功，即使取消也用原地址尝试清零。
+            try
+            {
+                await client.WriteManyAsync(reset_requests, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                var reset_error = new InvalidOperationException(
+                    $"撤销手动命令失败（{addresses}）：{AdsDiagnostics.DescribeException(ex)}；" +
+                    "请核对 PLC 请求位和轴状态。", ex);
+                if (command_error is not null)
+                    throw new AggregateException(command_error.Message + "；" + reset_error.Message,
+                        command_error, reset_error);
+                throw reset_error;
+            }
         }
     }
 

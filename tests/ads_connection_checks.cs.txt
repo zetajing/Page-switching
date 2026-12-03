@@ -290,6 +290,7 @@ namespace Page_switching
         private ControlAuthorityStatus _authorityStatus = new(true);
         public ControlAuthorityStatus TestAuthorityStatus => _authorityStatus;
         public ushort ControlStationCode => 0;
+        private string StationPrefix => "GVL_control.aStation[0]";
         public bool HasControlAuthority => false;
         public bool WaveOperationActive => false;
         public int AuthorityStarts { get; private set; }

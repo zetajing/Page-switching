@@ -162,7 +162,7 @@ class AuthorityChecks(unittest.TestCase):
         gate = gate_source.findtext(".//ST")
         dispatch = StBranch(re.sub(r"//[^\n]*", "", dispatch))
         gate = StBranch(re.sub(r"//[^\n]*", "", gate))
-        fields = ("xStart", "xStop", "jogz", "jogf", "gohome", "reset", "lrJogSpeed")
+        fields = ("xStart", "xStop", "jogz", "jogf", "gohome", "reset", "lrJogSpeed", "lrHomeOffset")
         # 从 PLC 声明读取空命令常量，让切站和失联测试也能发现常量中的误填。
         empty = re.search(r"EmptyCommand\s*:\s*ST_AxisCommand\s*:=\s*\((.*?)\);",
                           gate_source.findtext(".//Declaration"), re.S)[1]
@@ -170,9 +170,14 @@ class AuthorityChecks(unittest.TestCase):
                               for key, value in (item.split(":=") for item in empty.split(","))})
         stations = {station: NS(aAxis={axis: NS(xStart=True, xStop=axis == 2,
             jogz=axis == 1, jogf=axis == 2, gohome=axis == 3, reset=axis == 4,
-            lrJogSpeed=station * 10.0 + axis) for axis in range(1, 5)}) for station in range(1, 4)}
+            lrJogSpeed=station * 10.0 + axis, xHomeWithOffset=False, lrHomeOffset=0)
+            for axis in range(1, 5)}) for station in range(1, 4)}
         axes = NS(**{f"Axis{i}": NS(xEnabled=True) for i in range(1, 5)})
         control = NS(aStation=stations)
+        stations[2].aAxis[1].xHomeWithOffset = True
+        stations[2].aAxis[1].lrHomeOffset = -5
+        stations[2].aAxis[3].xHomeWithOffset = True
+        stations[2].aAxis[3].lrHomeOffset = 7  # 普通 gohome 优先，忽略这份偏移。
 
         def transfer(Data, nStation, nAxis, xStop):
             gate.run(dict(Data=Data, nStation=nStation, nAxis=nAxis, xStop=xStop,
@@ -191,8 +196,13 @@ class AuthorityChecks(unittest.TestCase):
                     actual = getattr(axes, f"Axis{axis}")
                     expected = dict.fromkeys(fields, False)
                     expected["lrJogSpeed"] = 0
+                    expected["lrHomeOffset"] = 0
                     if permit and not changed:
-                        expected = vars(stations[owner].aAxis[axis]).copy()
+                        command = stations[owner].aAxis[axis]
+                        expected = {name: getattr(command, name) for name in fields}
+                        expected["gohome"] = command.gohome or command.xHomeWithOffset
+                        if command.gohome or not command.xHomeWithOffset:
+                            expected["lrHomeOffset"] = 0
                     expected["xStop"] |= stop
                     self.assertEqual({name: getattr(actual, name) for name in fields}, expected)
                     self.assertTrue(actual.xEnabled, "命令门不修改轴反馈")

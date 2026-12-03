@@ -11,6 +11,8 @@ STRUCT
     gohome : BOOL; // 本站上位机写：回原上升沿请求，须先回 FALSE 再次置 TRUE；当前客户端脉冲 50 ms。
     reset : BOOL; // 本站上位机写：轴故障复位上升沿请求，须先回 FALSE 再次置 TRUE；当前客户端脉冲 50 ms。
     lrJogSpeed : LREAL; // 本站上位机写：点动速度幅值，单位为 NC 位置单位/秒；启动点动前先写速度，再写方向位。
+    xHomeWithOffset : BOOL; // 偏移值写好后才脉冲置位，普通 gohome 始终按零偏移处理。
+    lrHomeOffset : LREAL; // 本次模式 2 回原的有符号偏移，单位跟随 NC。
 END_STRUCT
 END_TYPE]]></Declaration>
   </DUT>

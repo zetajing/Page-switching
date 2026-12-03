@@ -53,6 +53,13 @@ Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1", "保存不改变当前 ADS
 Check(AppSettings.Read("WaveGeneratorMode") == "WaveMaker", "程序内立即读到保存后的值");
 AppSettings.Initialize();
 Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "重启从 JSON 读取最新保存的值");
+Check(AppSettings.ReadAxisHomeOffset(1) == 0, "旧 JSON 默认零偏移");
+AppSettings.SaveAxisHomeOffset(1, -2.5);
+AppSettings.SaveAxisHomeOffset(3, 4.75);
+AppSettings.Initialize();
+Check(AppSettings.ReadAxisHomeOffset(1) == -2.5 && AppSettings.ReadAxisHomeOffset(2) == 0
+    && AppSettings.ReadAxisHomeOffset(3) == 4.75, "偏移按轴持久化并保留符号和小数");
+Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "保存偏移保留其它程序参数");
 
 const string brokenJson = "{\"AdsPort\":";
 File.WriteAllText(path, brokenJson);
