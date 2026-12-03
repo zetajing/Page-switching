@@ -47,16 +47,17 @@
 初始 `is_enabled=FALSE`，模式 1 沿用配套工程的 NC 标准回原。
 
 模式 2 使用 `axPositiveLimit`、`axNegativeLimit`、`axHomeSensor`，信号为 `TRUE` 表示触发。
-确认实轴的输入映射、极性、限位方向和安全运行许可后，在每根轴的配置里填入这四项，再开启 `is_enabled`。
+确认实轴的输入映射、极性、限位方向和安全运行许可后，填写以下参数和该轴回原速度，再开启 `is_enabled`。
 
 | 参数 | 用途 |
 | --- | --- |
 | `approach_direction` | 固定触边方向，`1` 正向、`-1` 负向 |
-| `jog_speed` | 现场确认的寻原低速，不能超过该轴最大速度 |
 | `max_travel` | 寻原往返与偏移定位的总行程上限，单位跟随 NC |
 | `search_timeout` | 从接单到确认设零的总时限 |
 
-该轴允许位置范围要包含 0。
+在 `FB_AxisConfig` 中对应轴号的 `ApplyAxisConfig` 调用填写 `home_velocity`。
+生效值查看 `GVL_motion.aConfig[轴号].lrHomeVelocity`，单位为 NC 位置单位/秒，须大于 0 且不超过该轴最大速度。
+搜索、触边和偏移定位共用此速度，PLC 在开始回原时读取并保留到本次结束。该轴允许位置范围要包含 0。
 
 `FB_SensorHome` 先清除旧回原标志，再向触边方向的反方向搜索。越过原点传感器或遇到该方向的限位时先停稳，
 再沿固定方向进入原点传感器。朝行程内侧退回时，须确认该方向仍获驱动许可并释放停车锁才执行 `JOG`。

@@ -229,6 +229,7 @@ Data.xError := Axis.Status.Error OR fbPower.Error OR fbStop.Error
     is_home_sensor := xHomeSensor,
     can_jog_forward := fbPower.Enable_Positive, can_jog_backward := fbPower.Enable_Negative,
     actual_position := Axis.NcToPlc.ActPos, max_velocity := Config.lrMaxVelocity,
+    home_velocity := Config.lrHomeVelocity,
     min_position := Config.lrMinPosition, max_position := Config.lrMaxPosition,
     home_offset := Data.lrHomeOffset, position_tolerance := Config.lrStartTolerance);
 is_sensor_home_active := sensor_home.is_busy;

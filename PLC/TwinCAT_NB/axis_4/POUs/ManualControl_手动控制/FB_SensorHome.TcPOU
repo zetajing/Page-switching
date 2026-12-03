@@ -22,6 +22,7 @@ VAR_INPUT
     can_jog_backward : BOOL;
     actual_position : LREAL;
     max_velocity : LREAL;
+    home_velocity : LREAL;
     min_position : LREAL;
     max_position : LREAL;
     home_offset : LREAL;
@@ -130,7 +131,7 @@ can_release_limit_stop := (is_positive_limit AND NOT is_negative_limit
       <Declaration><![CDATA[METHOD PRIVATE StartSearch]]></Declaration>
       <Implementation><ST><![CDATA[// 锁存确认过的配置，运行中的在线修改不能改变速度、方向或时限。
 IF NOT ((settings.approach_direction = 1) OR (settings.approach_direction = -1))
-    OR NOT ((settings.jog_speed > 0) AND (settings.jog_speed <= max_velocity))
+    OR NOT ((home_velocity > 0) AND (home_velocity <= max_velocity))
     OR NOT ((settings.max_travel > 0) AND (settings.max_travel < MAX_POSITION_VALUE))
     OR (settings.search_timeout <= T#0MS) OR (min_position > 0) OR (max_position < 0) THEN
     error_id := ERROR_SETTINGS;
@@ -156,7 +157,7 @@ IF (is_positive_limit AND is_negative_limit)
     RETURN;
 END_IF
 error_id := 0;
-jog_speed := settings.jog_speed;
+jog_speed := home_velocity;
 max_travel := settings.max_travel;
 active_timeout := settings.search_timeout;
 is_approach_forward := settings.approach_direction = 1;

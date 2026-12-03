@@ -9,8 +9,8 @@ from verify_upload_assembly import StBranch
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("lrMinPosition", "lrMaxPosition", "lrMaxVelocity", "lrMaxAcceleration",
-          "lrStopDeceleration", "lrInitVelocity", "lrStartTolerance")
-EXPECTED = dict(zip(FIELDS, (-200, 200, 200, 12000, 100, 10, 10)))
+          "lrStopDeceleration", "lrInitVelocity", "lrStartTolerance", "lrHomeVelocity")
+EXPECTED = dict(zip(FIELDS, (-200, 200, 200, 12000, 100, 10, 10, 0)))
 
 
 class AxisConfigFixture:
@@ -43,8 +43,8 @@ class AxisConfigFixture:
                            GVL_sy=NS(axis=self.axes), ABS=abs, cVelocityTolerance=0.000001,
                            ApplyAxisConfig=self.apply_axis_config)
 
-    def apply_axis_config(self, Config):
-        self.configure_axis.run(dict(Config=Config))
+    def apply_axis_config(self, Config, home_velocity):
+        self.configure_axis.run(dict(Config=Config, home_velocity=home_velocity))
 
     def scan(self):
         self.program.run(self.values)

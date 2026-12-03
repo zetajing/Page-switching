@@ -19,16 +19,19 @@ IF GVL_HMI.stMonitor.xAxesIdle AND NOT GVL_control.xLocked AND NOT GVL_control.x
     AND (ABS(GVL_sy.axis[2].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[3].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[4].NcToPlc.ActVelo) <= 0.000001) THEN
-    // 四轴通过同一个方法写入参数，调用顺序和轴号可直接核对。
-    ApplyAxisConfig(Config := GVL_motion.aConfig[1]);
-    ApplyAxisConfig(Config := GVL_motion.aConfig[2]);
-    ApplyAxisConfig(Config := GVL_motion.aConfig[3]);
-    ApplyAxisConfig(Config := GVL_motion.aConfig[4]);
+    // 各轴回原速度在此单独填写。保留 0 表示尚未确认，模式二会拒绝启动。
+    ApplyAxisConfig(Config := GVL_motion.aConfig[1], home_velocity := 0);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[2], home_velocity := 0);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[3], home_velocity := 0);
+    ApplyAxisConfig(Config := GVL_motion.aConfig[4], home_velocity := 0);
 END_IF
 ]]></ST>
     </Implementation>
     <Method Name="ApplyAxisConfig" Id="{2555b10c-af62-4982-9877-469081f33075}">
       <Declaration><![CDATA[METHOD PRIVATE ApplyAxisConfig
+VAR_INPUT
+    home_velocity : LREAL;
+END_VAR
 VAR_IN_OUT
     Config : ST_AxisConfig; // 直接更新所选轴的全局配置。
 END_VAR
@@ -41,6 +44,7 @@ Config.lrMaxAcceleration := 12000;
 Config.lrStopDeceleration := 100;
 Config.lrInitVelocity := 10;
 Config.lrStartTolerance := 10;
+Config.lrHomeVelocity := home_velocity;
 ]]></ST></Implementation>
     </Method>
   </POU>

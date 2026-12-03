@@ -56,10 +56,10 @@ class SensorHome:
             is_offset_done=False, has_offset_error=False, is_reference_incomplete=False,
             home_offset=0, position_tolerance=0.01, is_positive_limit=False,
             is_negative_limit=False, is_home_sensor=False, can_jog_forward=True,
-            can_jog_backward=True, actual_position=10, max_velocity=5,
+            can_jog_backward=True, actual_position=10, max_velocity=5, home_velocity=1,
             min_position=-20, max_position=20, ABS=abs,
-            settings=NS(approach_direction=approach_direction, jog_speed=1,
-                        max_travel=20, search_timeout=4000), watchdog=self.watchdog,
+            settings=NS(approach_direction=approach_direction, max_travel=20,
+                        search_timeout=4000), watchdog=self.watchdog,
             ReturnFromMethod=raise_method_return,
             StartSearch=lambda: self.run_method("StartSearch"),
             ResetReference=lambda: self.run_method("ResetReference"),
@@ -112,6 +112,20 @@ class SensorHome:
 
 
 class SensorHomeChecks(unittest.TestCase):
+    def test_home_speed_is_validated_and_held_during_search(self):
+        for speed in (0, -1, 6, float("nan")):
+            with self.subTest(speed=speed):
+                values = SensorHome().scan(is_start=True, home_velocity=speed)
+                self.assertEqual(values["error_id"], values["ERROR_SETTINGS"])
+                self.assertFalse(values["is_busy"])
+
+        home = SensorHome()
+        values = home.begin_probe(home_velocity=5)
+        self.assertEqual(values["jog_speed"], 5)
+        values = home.scan(home_velocity=1)
+        self.assertTrue(values["is_jog_backward"])
+        self.assertEqual(values["jog_speed"], 5)
+
     def test_turn_after_cam_and_zero_only_after_stop(self):
         for direction in (-1, 1):
             with self.subTest(approach_direction=direction):
