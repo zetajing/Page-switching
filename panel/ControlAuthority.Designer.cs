@@ -481,7 +481,7 @@ namespace Page_switching
             actionButtons.Location = new Point(0, 0);
             actionButtons.Margin = new Padding(0);
             actionButtons.Name = "actionButtons";
-            actionButtons.Size = new Size(1296, 97);
+            actionButtons.Size = new Size(1296, 84);
             actionButtons.TabIndex = 0;
             actionButtons.WrapContents = false;
             // 
@@ -492,12 +492,12 @@ namespace Page_switching
             refreshButton.BackHover = Color.FromArgb(30, 64, 175);
             refreshButton.Cursor = Cursors.Hand;
             refreshButton.DefaultBack = Color.FromArgb(29, 78, 216);
-            refreshButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            refreshButton.Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold);
             refreshButton.ForeColor = Color.White;
-            refreshButton.Location = new Point(444, 0);
+            refreshButton.Location = new Point(504, 0);
             refreshButton.Margin = new Padding(0);
             refreshButton.Name = "refreshButton";
-            refreshButton.Size = new Size(150, 42);
+            refreshButton.Size = new Size(240, 64);
             refreshButton.TabIndex = 2;
             refreshButton.Text = "刷新状态";
             refreshButton.Click += RefreshButton_Click;
@@ -509,12 +509,12 @@ namespace Page_switching
             _releaseButton.DefaultBack = Color.FromArgb(248, 250, 252);
             _releaseButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             _releaseButton.Enabled = false;
-            _releaseButton.Font = new Font("Microsoft YaHei UI", 9F);
+            _releaseButton.Font = new Font("Microsoft YaHei UI", 11F);
             _releaseButton.ForeColor = Color.FromArgb(100, 116, 139);
-            _releaseButton.Location = new Point(222, 0);
+            _releaseButton.Location = new Point(252, 0);
             _releaseButton.Margin = new Padding(0, 0, 12, 0);
             _releaseButton.Name = "_releaseButton";
-            _releaseButton.Size = new Size(210, 42);
+            _releaseButton.Size = new Size(240, 64);
             _releaseButton.TabIndex = 1;
             _releaseButton.Text = "释放控制权";
             _releaseButton.Click += ReleaseButton_Click;
@@ -525,14 +525,13 @@ namespace Page_switching
             _requestButton.BorderWidth = 1F;
             _requestButton.DefaultBack = Color.FromArgb(248, 250, 252);
             _requestButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
-            _requestButton.Dock = DockStyle.Fill;
             _requestButton.Enabled = false;
-            _requestButton.Font = new Font("Microsoft YaHei UI", 9F);
+            _requestButton.Font = new Font("Microsoft YaHei UI", 11F);
             _requestButton.ForeColor = Color.FromArgb(100, 116, 139);
             _requestButton.Location = new Point(0, 0);
             _requestButton.Margin = new Padding(0, 0, 12, 0);
             _requestButton.Name = "_requestButton";
-            _requestButton.Size = new Size(210, 42);
+            _requestButton.Size = new Size(240, 64);
             _requestButton.TabIndex = 0;
             _requestButton.Text = "申请控制权";
             _requestButton.Click += RequestButton_Click;
@@ -547,7 +546,8 @@ namespace Page_switching
             actionLayout.Margin = new Padding(0);
             actionLayout.Name = "actionLayout";
             actionLayout.RowCount = 1;
-            actionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60F));
+            // 给加高后的按钮留出底部空间，避免在固定行内被裁切。
+            actionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84F));
             actionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             actionLayout.Size = new Size(1296, 97);
             actionLayout.TabIndex = 0;
