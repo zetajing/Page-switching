@@ -412,9 +412,20 @@ public partial class Config : UserControl
     private static void ValidateAmsNetId(string value, string caption)
     {
         var parts = value.Trim().Split('.');
-        if (parts.Length != 6 || parts.Any(part => !byte.TryParse(part, out _)))
+        const int AMS_PART_COUNT = 6;
+        string error = $"{caption} 必须是六段数字，例如 192.168.1.20.1.1。";
+        if (parts.Length != AMS_PART_COUNT)
         {
-            throw new InvalidOperationException($"{caption} 必须是六段数字，例如 192.168.1.20.1.1。");
+            throw new InvalidOperationException(error);
+        }
+
+        // 每段独立检查，调试时可直接查看出错的段。
+        foreach (string part in parts)
+        {
+            if (!byte.TryParse(part, out _))
+            {
+                throw new InvalidOperationException(error);
+            }
         }
     }
 

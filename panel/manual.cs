@@ -237,14 +237,7 @@ namespace Page_switching
         {
             Axis axis = SelectedAxis;
             AxisSnapshot snapshot = axis.Snapshot.ForDisplay();
-            // 轴状态旁显示 PLC 的点动限制。命令结果仍显示在页面下方。
-            string status = GetAxisStatusText(snapshot);
-            if (!string.IsNullOrEmpty(snapshot.JogBlockReason) && snapshot.JogBlockReason != status)
-                status += $" · 点动受限（{snapshot.JogBlockReason}）";
-            if (_jogStopStatus is not null)
-                status = _jogStopStatus + " · " + status;
-            selectedStatusLabel.Text = status;
-            selectedStatusLabel.ForeColor = _jogStopStatus is null ? GetStatusColor(snapshot) : UiPalette.Warning;
+            ShowSelectedAxisStatus(snapshot);
             selectedActualLabel.Text = FormatValue(snapshot.ActualPosition);
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
 
@@ -255,6 +248,24 @@ namespace Page_switching
             SetCommandButtonEnabled(jogPositiveButton, canJog);
             SetCommandButtonEnabled(homeSelectedButton, canControlAxis);
             SetCommandButtonEnabled(stopSelectedButton, canControlAxis);
+        }
+
+        private void ShowSelectedAxisStatus(AxisSnapshot snapshot)
+        {
+            // 停车确认优先显示，同时保留 PLC 给出的点动限制。
+            string status = GetAxisStatusText(snapshot);
+            if (!string.IsNullOrEmpty(snapshot.JogBlockReason) && snapshot.JogBlockReason != status)
+            {
+                status += $" · 点动受限（{snapshot.JogBlockReason}）";
+            }
+            Color color = GetStatusColor(snapshot);
+            if (_jogStopStatus is not null)
+            {
+                status = _jogStopStatus + " · " + status;
+                color = UiPalette.Warning;
+            }
+            selectedStatusLabel.Text = status;
+            selectedStatusLabel.ForeColor = color;
         }
 
         // 更新 ADS 连接文字、颜色和所有控制按钮状态。

@@ -87,13 +87,34 @@ public partial class DatabasePage : UserControl
         try
         {
             using var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
-            writer.WriteLine(string.Join(",", table.Columns.Cast<DataColumn>().Select(column => Quote(column.ColumnName))));
-            foreach (DataRow row in table.Rows) writer.WriteLine(string.Join(",", row.ItemArray.Select(value => Quote(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""))));
+            WriteQueryCsv(writer, table);
             resultStatus.Text = "已导出当前查询结果：" + dialog.FileName;
             OperationJournal.Record("数据库", resultStatus.Text);
         }
         catch (Exception ex) { resultStatus.Text = "导出失败：" + ex.Message; }
     }
+
+    // 标题和数据按相同的列顺序输出，单元格中的引号由 Quote 转义。
+    private static void WriteQueryCsv(TextWriter writer, DataTable table)
+    {
+        var fields = new string[table.Columns.Count];
+        foreach (DataColumn column in table.Columns)
+        {
+            fields[column.Ordinal] = Quote(column.ColumnName);
+        }
+        writer.WriteLine(string.Join(",", fields));
+
+        foreach (DataRow row in table.Rows)
+        {
+            foreach (DataColumn column in table.Columns)
+            {
+                string? value = Convert.ToString(row[column], System.Globalization.CultureInfo.InvariantCulture);
+                fields[column.Ordinal] = Quote(value ?? "");
+            }
+            writer.WriteLine(string.Join(",", fields));
+        }
+    }
+
     private static string Quote(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
     private void SetBusy(bool busy)
     {

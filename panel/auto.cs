@@ -262,12 +262,21 @@ namespace Page_switching
         { Fore = HasValue(field) ? UiPalette.Text : UnavailableColor(FormatUnavailableFeedback(field.ErrorMessage)) };
 
         private static AntdUI.CellText BoolCell(FeedbackField<bool> field,
-            string trueText, string falseText, Color trueColor, Color falseColor) => new(
-            HasValue(field) ? (field.Value == true ? trueText : falseText) : "--：" + (field.ErrorMessage ?? "等待反馈"))
+            string trueText, string falseText, Color trueColor, Color falseColor)
+        {
+            // 通讯失效和 PLC 明确返回 FALSE 必须分开显示。
+            if (!HasValue(field))
             {
-                Fore = !HasValue(field) ? UnavailableColor(FormatUnavailableFeedback(field.ErrorMessage))
-            : field.Value == true ? trueColor : falseColor
-            };
+                string reason = field.ErrorMessage ?? "等待反馈";
+                Color color = UnavailableColor(FormatUnavailableFeedback(field.ErrorMessage));
+                return new AntdUI.CellText("--：" + reason) { Fore = color };
+            }
+            if (field.Value == true)
+            {
+                return new AntdUI.CellText(trueText) { Fore = trueColor };
+            }
+            return new AntdUI.CellText(falseText) { Fore = falseColor };
+        }
 
         private void UpdateMessageSummary()
         {
@@ -279,16 +288,28 @@ namespace Page_switching
             messageToolTip.SetToolTip(messageSummaryLabel, latest);
         }
 
+        // 百分比行随窗口伸缩，只有固定行计入最小滚动高度。
+        private static float GetFixedRowHeight(TableLayoutPanel layout)
+        {
+            float height = 0;
+            foreach (RowStyle row in layout.RowStyles)
+            {
+                if (row.SizeType == SizeType.Absolute)
+                {
+                    height += row.Height;
+                }
+            }
+            return height;
+        }
+
         private void UpdateScrollCanvas()
         {
             if (IsDesignSurface || _minimumPageHeight <= 0 || logGroup is null) return;
             // 左侧进度区域与右侧反馈/消息由 Designer 分栏，最小画布保证缩小时可滚动。
             var scale = DeviceDpi / 96F;
             var contentHeight = rootLayout.Padding.Vertical + pagePanel.Padding.Vertical
-                + rootLayout.RowStyles.Cast<RowStyle>().Where(row => row.SizeType == SizeType.Absolute)
-                    .Sum(row => row.Height)
-                + rightLayout.RowStyles.Cast<RowStyle>().Where(row => row.SizeType == SizeType.Absolute)
-                    .Sum(row => row.Height)
+                + GetFixedRowHeight(rootLayout)
+                + GetFixedRowHeight(rightLayout)
                 + (float)Math.Round(12 * scale);
             var minimumSize = new Size(pagePanel.MinimumSize.Width,
                 (int)Math.Ceiling(Math.Max(_minimumPageHeight * scale, contentHeight)));

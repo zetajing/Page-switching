@@ -136,9 +136,18 @@ public partial class Data : UserControl
             sampleGrid.Refresh();
             var previewChannel = SelectedChannel() ?? manifest.Channels.FirstOrDefault();
             var recent = _workspace.ReadRecentSamples(manifest, previewChannel > 0 ? previewChannel : null);
-            var chart = recent.Select(x => x.CalibratedValue ?? x.RawCount ?? 0)
-                .ToList();
-            preview.UnitText = recent.Any(x => x.CalibratedValue.HasValue) ? "mm" : "count";
+            // 已标定的点优先用标定值，旧记录继续显示原始计数。
+            var chart = new List<double>();
+            bool has_calibration = false;
+            foreach (var sample in recent)
+            {
+                if (sample.CalibratedValue.HasValue)
+                {
+                    has_calibration = true;
+                }
+                chart.Add(sample.CalibratedValue ?? sample.RawCount ?? 0);
+            }
+            preview.UnitText = has_calibration ? "mm" : "count";
             preview.SetSamples(chart, manifest.SampleRateHz > 0 ? 1.0 / manifest.SampleRateHz : 1);
             status.Text = $"任务 {manifest.SessionId:N}：{manifest.SampleCount:N0} 点；表格显示前 2,000 点。文件：{manifest.CsvPath}";
             if (!string.IsNullOrWhiteSpace(manifest.SyncError))

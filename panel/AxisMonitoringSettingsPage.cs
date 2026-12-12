@@ -13,6 +13,12 @@ public partial class AxisMonitoringSettingsPage : UserControl
         InitializeComponent();
         thresholdsGrid.ReadOnly = user?.IsAdministrator != true;
         saveButton.Enabled = user?.IsAdministrator == true;
+        LoadThresholds();
+    }
+
+    // 表格行号从 0 开始，现场轴号从 1 开始。
+    private void LoadThresholds()
+    {
         var loaded = AxisMonitoringSettings.Load();
         for (int axis = 0; axis < 4; axis++)
         {
@@ -32,7 +38,13 @@ public partial class AxisMonitoringSettingsPage : UserControl
         {
             thresholdsGrid.EndEdit();
             var axes = new AxisMonitoringThreshold[4];
-            for (int axis = 0; axis < 4; axis++) axes[axis] = new(Read(axis, 1), Read(axis, 2), Read(axis, 3));
+            for (int axis = 0; axis < axes.Length; axis++)
+            {
+                double minimum = Read(axis, 1);
+                double maximum = Read(axis, 2);
+                double speed = Read(axis, 3);
+                axes[axis] = new AxisMonitoringThreshold(minimum, maximum, speed);
+            }
             var profile = AxisMonitoringSettings.Save(axes, _user);
             stateLabel.ForeColor = UiPalette.Success;
             stateLabel.Text = "已保存，下次运行生效。版本：" + profile.Version + "；PLC运动参数未修改。";
