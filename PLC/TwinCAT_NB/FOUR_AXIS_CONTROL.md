@@ -55,6 +55,11 @@
 | `max_travel` | 寻原往返与偏移定位的总行程上限，单位跟随 NC |
 | `search_timeout` | 从接单到确认设零的总时限 |
 
+在 [FB_AxisConfig](axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU) 中按轴号填写
+`is_enabled`、`approach_direction`、`max_travel` 和 `search_timeout`。
+`aSensorHome` 和 `aConfig` 供查看生效值。满足空闲及配置许可条件时，程序会逐扫描重新赋值，
+在线临时修改这些结构的值会被覆盖。桌面独立工程的模式 1 保留 `MC_Direct` 直接设坐标。
+
 在 `FB_AxisConfig` 中对应轴号的 `ApplyAxisConfig` 调用填写 `home_velocity`。
 生效值查看 `GVL_motion.aConfig[轴号].lrHomeVelocity`，单位为 NC 位置单位/秒，须大于 0 且不超过该轴最大速度。
 搜索、触边和偏移定位共用此速度，PLC 在开始回原时读取并保留到本次结束。该轴允许位置范围要包含 0。
