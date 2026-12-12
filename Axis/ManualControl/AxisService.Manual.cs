@@ -138,8 +138,15 @@ public sealed partial class AxisService
     {
         if (home_offsets.Count != _options.AxisSymbols.Count)
             throw new ArgumentException("原点偏移数量必须与轴数一致。", nameof(home_offsets));
-        if (home_offsets.All(static offset => offset == 0)) return HomeAllAsync(token);
-        return PulseHomeAsync(1, home_offsets, token);
+        // 只有实际需要偏移时才访问新版 PLC 的偏移命令。
+        foreach (double offset in home_offsets)
+        {
+            if (offset != 0)
+            {
+                return PulseHomeAsync(1, home_offsets, token);
+            }
+        }
+        return HomeAllAsync(token);
     }
 
     // 将四根轴的 StopCommand 置位 50 毫秒后复位。

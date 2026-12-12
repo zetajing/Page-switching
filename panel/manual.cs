@@ -384,37 +384,48 @@ namespace Page_switching
         private async void EnableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                enableAllButton, token => _axisService.EnableAllAsync(token), "全部轴使能请求已发送，请查看各轴实际状态");
+                enableAllButton, _axisService.EnableAllAsync, "全部轴使能请求已发送，请查看各轴实际状态");
         }
 
         // 点击后将四根轴的使能变量全部写为 false。
         private async void DisableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                disableAllButton, token => _axisService.DisableAllAsync(token), "全部轴取消使能请求已发送，请查看各轴实际状态");
+                disableAllButton, _axisService.DisableAllAsync, "全部轴取消使能请求已发送，请查看各轴实际状态");
         }
 
         // 点击后触发四根轴的报警复位变量。
         private async void ResetAlarmButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                resetAlarmButton, token => _axisService.ResetAlarmsAsync(token), "报警复位请求已发送");
+                resetAlarmButton, _axisService.ResetAlarmsAsync, "报警复位请求已发送");
         }
 
         // 点击后触发四根轴的回零变量。
         private async void HomeAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                homeAllButton, token => _axisService.HomeAllAsync(
-                    _axisService.Axes.Select(axis => AppSettings.ReadAxisHomeOffset(axis.AxisNumber))
-                        .ToArray(), token), "全部轴回零请求已发送");
+                homeAllButton, HomeAllWithOffsetsAsync, "全部轴回零请求已发送");
+        }
+
+        private Task HomeAllWithOffsetsAsync(CancellationToken token)
+        {
+            // 在命令保护范围内读取，配置错误也能显示在手动页面。
+            double[] home_offsets =
+            {
+                AppSettings.ReadAxisHomeOffset(1),
+                AppSettings.ReadAxisHomeOffset(2),
+                AppSettings.ReadAxisHomeOffset(3),
+                AppSettings.ReadAxisHomeOffset(4)
+            };
+            return _axisService.HomeAllAsync(home_offsets, token);
         }
 
         // 点击后触发四根轴的停止变量。
         private async void StopAllButton_Click(object? sender, EventArgs e)
         {
             await RunStopCommandAsync(
-                null, token => _axisService.StopAllAsync(token), "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
+                null, _axisService.StopAllAsync, "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
         }
 
         // 点击后触发当前所选轴的回零变量。
@@ -432,7 +443,7 @@ namespace Page_switching
         {
             Axis axis = SelectedAxis;
             await RunStopCommandAsync(
-                axis, token => axis.StopAsync(token),
+                axis, axis.StopAsync,
                 $"已请求轴 {axis.AxisNumber} 停止，正在发送命令……", $"轴 {axis.AxisNumber} 停止命令已发送");
         }
 

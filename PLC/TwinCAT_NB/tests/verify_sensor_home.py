@@ -64,12 +64,7 @@ class SensorHome:
             StartSearch=lambda: self.run_method("StartSearch"),
             ResetReference=lambda: self.run_method("ResetReference"),
             CheckRun=lambda: self.run_method("CheckRun"),
-            ProbeForCam=lambda: self.run_method("ProbeForCam"),
-            ApproachCam=lambda: self.run_method("ApproachCam"),
-            WaitForZero=lambda: self.run_method("WaitForZero"),
             ConfirmZero=lambda: self.run_method("ConfirmZero"),
-            MoveOffset=lambda: self.run_method("MoveOffset"),
-            WaitForOffsetStop=lambda: self.run_method("WaitForOffsetStop"),
             JogInDirection=lambda is_forward: self.run_method("JogInDirection", is_forward=is_forward),
             AbortSearch=lambda reason: self.run_method("AbortSearch", reason=reason),
         ))
