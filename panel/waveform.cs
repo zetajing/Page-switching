@@ -4,7 +4,6 @@ namespace Page_switching.panel
 {
     public partial class WaveformPage : UserControl
     {
-        private readonly WaveformGeneratorService _generatorService = null!;
         private readonly CancellationTokenSource _lifetimeCancellation = new();
         private bool _generationInProgress;
         private bool _disposed;
@@ -14,7 +13,6 @@ namespace Page_switching.panel
         {
             InitializeComponent();
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
-            _generatorService = new WaveformGeneratorService(WaveformGeneratorOptions.FromConfiguration());
             regularPage.GenerateRequested += GenerateRegularButton_Click;
             regularPage.OutputBrowseRequested += BrowseRegularOutputButton_Click;
             irregularPage.GenerateRequested += GenerateIrregularButton_Click;
@@ -53,6 +51,22 @@ namespace Page_switching.panel
             }
         }
 
+        // 单独读取并校验页面值，方便在调用外部程序前核对参数。
+        private RegularWaveParameters ReadRegularParameters()
+        {
+            var parameters = new RegularWaveParameters(
+                ParseDouble(regularPage.regularDepthTextBox, "水深", 0),
+                ParseDouble(regularPage.regularPeriodTextBox, "周期", 0),
+                ParseDouble(regularPage.regularHeightTextBox, "波高", 0),
+                ParseDouble(regularPage.regularTimeStepTextBox, "时间步长", 0),
+                ParseInt(regularPage.regularSampleCountTextBox, "时序总数", 2, WaveformGeneratorService.MAX_POINTS),
+                ParseDouble(regularPage.regularCharacteristicFrequencyTextBox, "特征频率", 0),
+                ParseDouble(regularPage.regularCharacteristicPeriodTextBox, "特征周期", 0),
+                regularPage.regularTheoryComboBox.SelectedIndex + 1,
+                GetSideCode(regularPage.regularSegmentComboBox));
+            return parameters;
+        }
+
         // 校验规则波参数、调用生成程序并显示预览。
         private async void GenerateRegularButton_Click(object? sender, EventArgs e)
         {
@@ -63,33 +77,20 @@ namespace Page_switching.panel
 
             try
             {
-                if (_generatorService.GenerationModeText == "WFast.exe" && regularPage.regularTheoryComboBox.SelectedIndex >= 3)
-                    throw new InvalidOperationException("流函数和椭圆余弦选项请使用旧WP-5-6.exe方案。");
-                if (_generatorService.GenerationModeText != "WaveMaker 内置算法" && regularPage.regularTheoryComboBox.SelectedIndex == 1)
-                    throw new InvalidOperationException("二阶Stokes选项仅用于WaveMaker内置算法。");
                 var outputPath = RequireOutputPath(regularPage.regularOutputTextBox);
-                var parameters = new RegularWaveParameters(
-                    ParseDouble(regularPage.regularDepthTextBox, "水深", 0),
-                    ParseDouble(regularPage.regularPeriodTextBox, "周期", 0),
-                    ParseDouble(regularPage.regularHeightTextBox, "波高", 0),
-                    ParseDouble(regularPage.regularDirectionTextBox, "波向角", -360, 360),
-                    ParseDouble(regularPage.regularTimeStepTextBox, "时间步长", 0),
-                    ParseInt(regularPage.regularSampleCountTextBox, "时序总数", 2, 1_000_000),
-                    ParseDouble(regularPage.regularCharacteristicFrequencyTextBox, "特征频率", 0),
-                    ParseDouble(regularPage.regularCharacteristicPeriodTextBox, "特征周期", 0),
-                    regularPage.regularTheoryComboBox.SelectedIndex + 1,
-                    GetSideCode(regularPage.regularSegmentComboBox));
-
+                var parameters = ReadRegularParameters();
                 SetGenerationState(true, regularPage.regularStatusLabel);
-                regularPage.regularStatusLabel.Text = $"正在使用 {_generatorService.GenerationModeText} 生成规则波……";
-                var result = await _generatorService.GenerateRegularAsync(
+                regularPage.regularStatusLabel.Text = "正在使用 WP-5-6.exe 生成规则波……";
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                await WaveformGeneratorService.GenerateRegularAsync(
                     parameters,
                     outputPath,
                     _lifetimeCancellation.Token);
-                regularPage.regularPreview.UnitText = result.Unit;
-                regularPage.regularPreview.SetSamples(result.Samples, result.SampleInterval ?? parameters.TimeStep);
+                var result = LegacyWaveSignal.Read(outputPath);
+                regularPage.regularPreview.UnitText = "mm";
+                regularPage.regularPreview.SetSamples(result.Displacement, result.Interval);
                 regularPage.regularStatusLabel.Text =
-                    $"生成成功：{result.Samples.Count:n0} 点，耗时 {result.Elapsed.TotalSeconds:0.##} 秒";
+                    $"生成成功：{result.Displacement.Length:n0} 点，耗时 {watch.Elapsed.TotalSeconds:0.##} 秒";
             }
             catch (OperationCanceledException)
             {
@@ -107,6 +108,35 @@ namespace Page_switching.panel
             }
         }
 
+        // 单独读取并校验页面值，方便在调用外部程序前核对参数。
+        private IrregularWaveParameters ReadIrregularParameters()
+        {
+            var parameters = new IrregularWaveParameters(
+                ParseDouble(irregularPage.irregularDepthTextBox, "水深", 0),
+                ParseDouble(irregularPage.irregularSignificantPeriodTextBox, "有效周期", 0),
+                ParseDouble(irregularPage.irregularSignificantHeightTextBox, "有效波高", 0),
+                ParseDouble(irregularPage.irregularTimeStepTextBox, "时间步长", 0),
+                ParseInt(irregularPage.irregularSampleCountTextBox, "时序总数", 2, WaveformGeneratorService.MAX_POINTS),
+                ParseDouble(irregularPage.irregularCharacteristicFrequencyTextBox, "特征频率", 0),
+                ParseDouble(irregularPage.irregularCharacteristicPeriodTextBox, "特征周期", 0),
+                ParseDouble(irregularPage.irregularPeakFactorTextBox, "谱峰因子", 0),
+                ParseInt(irregularPage.irregularRandomSeedTextBox, "随机种子", int.MinValue, int.MaxValue),
+                ParseDouble(irregularPage.irregularMinimumPeriodTextBox, "最小周期", 0),
+                ParseDouble(irregularPage.irregularMaximumPeriodTextBox, "最大周期", 0),
+                ParseDouble(irregularPage.irregularNegativeDirectionTextBox, "负向偏角", -360, 0),
+                ParseDouble(irregularPage.irregularPositiveDirectionTextBox, "正向偏角", 0, 360),
+                irregularPage.irregularModeComboBox.SelectedIndex == 0 ? 2 : 3,
+                GetSpectrumCode(irregularPage.irregularSpectrumComboBox),
+                irregularPage.irregularTheoryComboBox.SelectedIndex + 1,
+                GetSideCode(irregularPage.irregularSegmentComboBox));
+
+            if (parameters.MinimumPeriod > parameters.MaximumPeriod)
+            {
+                throw new InvalidOperationException("最小周期不能大于最大周期。");
+            }
+            return parameters;
+        }
+
         // 校验不规则波参数、调用生成程序并显示预览。
         private async void GenerateIrregularButton_Click(object? sender, EventArgs e)
         {
@@ -118,48 +148,19 @@ namespace Page_switching.panel
             try
             {
                 var outputPath = RequireOutputPath(irregularPage.irregularOutputTextBox);
-                var parameters = new IrregularWaveParameters(
-                    ParseDouble(irregularPage.irregularDepthTextBox, "水深", 0),
-                    ParseDouble(irregularPage.irregularSignificantPeriodTextBox, "有效周期", 0),
-                    ParseDouble(irregularPage.irregularSignificantHeightTextBox, "有效波高", 0),
-                    ParseDouble(irregularPage.irregularDirectionTextBox, "主波向", -360, 360),
-                    ParseDouble(irregularPage.irregularTimeStepTextBox, "时间步长", 0),
-                    ParseInt(irregularPage.irregularSampleCountTextBox, "时序总数", 2, 1_000_000),
-                    ParseDouble(irregularPage.irregularCharacteristicFrequencyTextBox, "特征频率", 0),
-                    ParseDouble(irregularPage.irregularCharacteristicPeriodTextBox, "特征周期", 0),
-                    ParseDouble(irregularPage.irregularPeakFactorTextBox, "谱峰因子", 0),
-                    ParseInt(irregularPage.irregularRandomSeedTextBox, "随机种子", int.MinValue, int.MaxValue),
-                    ParseDouble(irregularPage.irregularMinimumPeriodTextBox, "最小周期", 0),
-                    ParseDouble(irregularPage.irregularMaximumPeriodTextBox, "最大周期", 0),
-                    ParseDouble(irregularPage.irregularMinimumDifferencePeriodTextBox, "最小差频周期", 0),
-                    ParseDouble(irregularPage.irregularMaximumDifferencePeriodTextBox, "最大差频周期", 0),
-                    ParseDouble(irregularPage.irregularNegativeDirectionTextBox, "负向偏角", -360, 0),
-                    ParseDouble(irregularPage.irregularPositiveDirectionTextBox, "正向偏角", 0, 360),
-                    irregularPage.irregularModeComboBox.SelectedIndex == 0 ? 2 : 3,
-                    GetSpectrumCode(irregularPage.irregularSpectrumComboBox),
-                    irregularPage.irregularTheoryComboBox.SelectedIndex + 1,
-                    GetSideCode(irregularPage.irregularSegmentComboBox));
-
-                if (parameters.MinimumPeriod > parameters.MaximumPeriod)
-                {
-                    throw new InvalidOperationException("最小周期不能大于最大周期。");
-                }
-
-                if (parameters.MinimumDifferencePeriod > parameters.MaximumDifferencePeriod)
-                {
-                    throw new InvalidOperationException("最小差频周期不能大于最大差频周期。");
-                }
-
+                var parameters = ReadIrregularParameters();
                 SetGenerationState(true, irregularPage.irregularStatusLabel);
-                irregularPage.irregularStatusLabel.Text = $"正在使用 {_generatorService.GenerationModeText} 生成不规则波……";
-                var result = await _generatorService.GenerateIrregularAsync(
+                irregularPage.irregularStatusLabel.Text = "正在使用 WP-5-6.exe 生成不规则波……";
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                await WaveformGeneratorService.GenerateIrregularAsync(
                     parameters,
                     outputPath,
                     _lifetimeCancellation.Token);
-                irregularPage.irregularPreview.UnitText = result.Unit;
-                irregularPage.irregularPreview.SetSamples(result.Samples, result.SampleInterval ?? parameters.TimeStep);
+                var result = LegacyWaveSignal.Read(outputPath);
+                irregularPage.irregularPreview.UnitText = "mm";
+                irregularPage.irregularPreview.SetSamples(result.Displacement, result.Interval);
                 irregularPage.irregularStatusLabel.Text =
-                    $"生成成功：{result.Samples.Count:n0} 点，耗时 {result.Elapsed.TotalSeconds:0.##} 秒";
+                    $"生成成功：{result.Displacement.Length:n0} 点，耗时 {watch.Elapsed.TotalSeconds:0.##} 秒";
             }
             catch (OperationCanceledException)
             {
@@ -264,7 +265,6 @@ namespace Page_switching.panel
             {
                 _disposed = true;
                 _lifetimeCancellation.Cancel();
-                _generatorService?.Dispose();
                 _lifetimeCancellation.Dispose();
                 components?.Dispose();
             }

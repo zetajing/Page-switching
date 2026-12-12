@@ -22,10 +22,7 @@ namespace Page_switching.panel
         private AntdUI.InputNumber frequencyInput;
         private AntdUI.InputNumber periodInput;
         private AntdUI.InputNumber angleInput;
-        private AntdUI.Select theoryInput;
         private AntdUI.Select sideInput;
-        private AntdUI.Select modeInput;
-        private AntdUI.Checkbox absorbInput;
         private AntdUI.Button runButton;
         private AntdUI.Button previewButton;
         private AntdUI.Label caption_spectrumPath;
@@ -37,9 +34,7 @@ namespace Page_switching.panel
         private AntdUI.Label caption_frequencyInput;
         private AntdUI.Label caption_periodInput;
         private AntdUI.Label caption_angleInput;
-        private AntdUI.Label caption_theoryInput;
         private AntdUI.Label caption_sideInput;
-        private AntdUI.Label caption_modeInput;
         private global::Page_switching.ComparisonPlotControl plot;
 
         protected override void Dispose(bool disposing)
@@ -56,16 +51,6 @@ namespace Page_switching.panel
             parameterGroup = new AntdUI.Panel();
             parameterGroupCaption = new AntdUI.Label();
             options = new TableLayoutPanel();
-            caption_modeInput = new AntdUI.Label();
-            modeInput = new AntdUI.Select();
-            modeInput.WaveSize = 0;
-            modeInput.Radius = 6;
-            modeInput.List = true;
-            caption_theoryInput = new AntdUI.Label();
-            theoryInput = new AntdUI.Select();
-            theoryInput.WaveSize = 0;
-            theoryInput.Radius = 6;
-            theoryInput.List = true;
             caption_sideInput = new AntdUI.Label();
             sideInput = new AntdUI.Select();
             sideInput.WaveSize = 0;
@@ -104,7 +89,6 @@ namespace Page_switching.panel
             periodInput.WaveSize = 0;
             periodInput.Radius = 6;
             periodInput.Maximum = 100M;
-            absorbInput = new AntdUI.Checkbox();
             caption_spectrumPath = new AntdUI.Label();
             spectrumPath = new AntdUI.Input();
             spectrumPath.WaveSize = 0;
@@ -210,42 +194,35 @@ namespace Page_switching.panel
             options.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115F));
             options.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));
             options.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            options.Controls.Add(caption_modeInput, 0, 0);
-            options.Controls.Add(modeInput, 1, 0);
-            options.Controls.Add(caption_theoryInput, 2, 0);
-            options.Controls.Add(theoryInput, 3, 0);
-            options.Controls.Add(caption_sideInput, 0, 1);
-            options.Controls.Add(sideInput, 1, 1);
-            options.Controls.Add(caption_angleInput, 2, 1);
-            options.Controls.Add(angleInput, 3, 1);
-            options.Controls.Add(caption_depthInput, 0, 2);
-            options.Controls.Add(depthInput, 1, 2);
-            options.Controls.Add(caption_stepInput, 2, 2);
-            options.Controls.Add(stepInput, 3, 2);
-            options.Controls.Add(caption_countInput, 0, 3);
-            options.Controls.Add(countInput, 1, 3);
-            options.Controls.Add(caption_seedInput, 2, 3);
-            options.Controls.Add(seedInput, 3, 3);
-            options.Controls.Add(caption_frequencyInput, 0, 4);
-            options.Controls.Add(frequencyInput, 1, 4);
-            options.Controls.Add(caption_periodInput, 2, 4);
-            options.Controls.Add(periodInput, 3, 4);
-            options.Controls.Add(absorbInput, 0, 5);
-            options.Controls.Add(caption_spectrumPath, 0, 6);
-            options.Controls.Add(spectrumPath, 1, 6);
-            options.Controls.Add(spectrumBrowse, 3, 6);
-            options.Controls.Add(caption_outputPath, 0, 7);
-            options.Controls.Add(outputPath, 1, 7);
-            options.Controls.Add(outputBrowse, 3, 7);
-            options.Controls.Add(runButton, 0, 8);
-            options.Controls.Add(previewButton, 2, 8);
-            options.Controls.Add(status, 0, 9);
+            options.Controls.Add(caption_sideInput, 0, 0);
+            options.Controls.Add(sideInput, 1, 0);
+            options.Controls.Add(caption_angleInput, 2, 0);
+            options.Controls.Add(angleInput, 3, 0);
+            options.Controls.Add(caption_depthInput, 0, 1);
+            options.Controls.Add(depthInput, 1, 1);
+            options.Controls.Add(caption_stepInput, 2, 1);
+            options.Controls.Add(stepInput, 3, 1);
+            options.Controls.Add(caption_countInput, 0, 2);
+            options.Controls.Add(countInput, 1, 2);
+            options.Controls.Add(caption_seedInput, 2, 2);
+            options.Controls.Add(seedInput, 3, 2);
+            options.Controls.Add(caption_frequencyInput, 0, 3);
+            options.Controls.Add(frequencyInput, 1, 3);
+            options.Controls.Add(caption_periodInput, 2, 3);
+            options.Controls.Add(periodInput, 3, 3);
+            options.Controls.Add(caption_spectrumPath, 0, 4);
+            options.Controls.Add(spectrumPath, 1, 4);
+            options.Controls.Add(spectrumBrowse, 3, 4);
+            options.Controls.Add(caption_outputPath, 0, 5);
+            options.Controls.Add(outputPath, 1, 5);
+            options.Controls.Add(outputBrowse, 3, 5);
+            options.Controls.Add(runButton, 0, 6);
+            options.Controls.Add(previewButton, 2, 6);
+            options.Controls.Add(status, 0, 7);
             options.Dock = DockStyle.Top;
             options.Location = new Point(10, 32);
             options.Name = "options";
-            options.RowCount = 10;
-            options.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
-            options.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            options.RowCount = 8;
             options.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             options.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             options.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
@@ -256,56 +233,6 @@ namespace Page_switching.panel
             options.RowStyles.Add(new RowStyle(SizeType.Absolute, 60F));
             options.Size = new Size(454, 388);
             options.TabIndex = 0;
-            //
-            // caption_modeInput
-            //
-            caption_modeInput.Dock = DockStyle.Fill;
-            caption_modeInput.Font = new Font("Microsoft YaHei UI", 8.5F);
-            caption_modeInput.ForeColor = Color.FromArgb(71, 85, 105);
-            caption_modeInput.Location = new Point(3, 0);
-            caption_modeInput.Name = "caption_modeInput";
-            caption_modeInput.Size = new Size(94, 34);
-            caption_modeInput.TabIndex = 0;
-            caption_modeInput.Text = "造波模式";
-            caption_modeInput.TextAlign = ContentAlignment.MiddleLeft;
-            //
-            // modeInput
-            //
-            modeInput.BackColor = Color.White;
-            modeInput.Dock = DockStyle.Fill;
-            modeInput.Font = new Font("Microsoft YaHei UI", 9F);
-            modeInput.ForeColor = Color.FromArgb(15, 23, 42);
-            modeInput.Items.AddRange(new object[] { "单向", "多向" });
-            modeInput.Location = new Point(103, 5);
-            modeInput.Margin = new Padding(3, 5, 3, 5);
-            modeInput.Name = "modeInput";
-            modeInput.Size = new Size(109, 25);
-            modeInput.TabIndex = 1;
-            //
-            // caption_theoryInput
-            //
-            caption_theoryInput.Dock = DockStyle.Fill;
-            caption_theoryInput.Font = new Font("Microsoft YaHei UI", 8.5F);
-            caption_theoryInput.ForeColor = Color.FromArgb(71, 85, 105);
-            caption_theoryInput.Location = new Point(218, 0);
-            caption_theoryInput.Name = "caption_theoryInput";
-            caption_theoryInput.Size = new Size(94, 34);
-            caption_theoryInput.TabIndex = 2;
-            caption_theoryInput.Text = "造波理论";
-            caption_theoryInput.TextAlign = ContentAlignment.MiddleLeft;
-            //
-            // theoryInput
-            //
-            theoryInput.BackColor = Color.White;
-            theoryInput.Dock = DockStyle.Fill;
-            theoryInput.Font = new Font("Microsoft YaHei UI", 9F);
-            theoryInput.ForeColor = Color.FromArgb(15, 23, 42);
-            theoryInput.Items.AddRange(new object[] { "线性", "非线性" });
-            theoryInput.Location = new Point(318, 5);
-            theoryInput.Margin = new Padding(3, 5, 3, 5);
-            theoryInput.Name = "theoryInput";
-            theoryInput.Size = new Size(133, 25);
-            theoryInput.TabIndex = 3;
             //
             // caption_sideInput
             //
@@ -526,19 +453,6 @@ namespace Page_switching.panel
             periodInput.TabIndex = 19;
             periodInput.Value = new decimal(new int[] { 4, 0, 0, 0 });
             //
-            // absorbInput
-            //
-            options.SetColumnSpan(absorbInput, 4);
-            absorbInput.Dock = DockStyle.Fill;
-            absorbInput.Font = new Font("Microsoft YaHei UI", 9F);
-            absorbInput.ForeColor = Color.FromArgb(15, 23, 42);
-            absorbInput.Location = new Point(3, 175);
-            absorbInput.Margin = new Padding(3, 5, 3, 5);
-            absorbInput.Name = "absorbInput";
-            absorbInput.Size = new Size(448, 24);
-            absorbInput.TabIndex = 20;
-            absorbInput.Text = "吸收式 (0.002s)";
-            //
             // caption_spectrumPath
             //
             caption_spectrumPath.Dock = DockStyle.Fill;
@@ -669,7 +583,7 @@ namespace Page_switching.panel
             status.Name = "status";
             status.Size = new Size(448, 60);
             status.TabIndex = 29;
-            status.Text = "请选择输入波谱和 CSV 保存路径";
+            status.Text = "输入谱每行填写频率和谱密度，不带文字表头。";
             status.TextAlign = ContentAlignment.MiddleLeft;
             //
             // previewGroup

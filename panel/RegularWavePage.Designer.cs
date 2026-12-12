@@ -263,7 +263,7 @@ namespace Page_switching.panel
             regularTheoryComboBox.Dock = DockStyle.Fill;
             regularTheoryComboBox.Font = new Font("Microsoft YaHei UI", 9F);
             regularTheoryComboBox.ForeColor = Color.FromArgb(15, 23, 42);
-            regularTheoryComboBox.Items.AddRange(new object[] { "线性理论", "二阶Stokes（内置）", "孤立波", "流函数波（旧程序）", "椭圆余弦波（旧程序）" });
+            regularTheoryComboBox.Items.AddRange(new object[] { "线性理论", "流函数波", "椭圆余弦波", "孤立波" });
             regularTheoryComboBox.Location = new Point(293, 5);
             regularTheoryComboBox.Margin = new Padding(3, 5, 3, 5);
             regularTheoryComboBox.Name = "regularTheoryComboBox";
@@ -368,6 +368,7 @@ namespace Page_switching.panel
             regularDirectionTextBox.Name = "regularDirectionTextBox";
             regularDirectionTextBox.Size = new Size(123, 23);
             regularDirectionTextBox.TabIndex = 11;
+            regularDirectionTextBox.ReadOnly = true;
             regularDirectionTextBox.Text = "90";
             //
             // regularTimeStepLabel

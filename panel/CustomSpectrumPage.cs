@@ -16,9 +16,7 @@ namespace Page_switching.panel
         {
             InitializeComponent();
             // 设计预览和运行时均保留原默认选项，不依赖设计器序列化。
-            theoryInput.SelectedIndex = 0;
             sideInput.SelectedIndex = 0;
-            modeInput.SelectedIndex = 0;
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
             spectrumBrowse.Click += (_, _) => Browse(false);
             outputBrowse.Click += (_, _) => Browse(true);
@@ -38,14 +36,38 @@ namespace Page_switching.panel
 
         private (double[] Frequency, double[] Density) ReadSpectrum()
         {
-            var rows = File.ReadAllLines(spectrumPath.Text).Where(x => !string.IsNullOrWhiteSpace(x)).Skip(1)
-                .Select(WaveSeriesFile.Fields).ToArray();
-            if (rows.Length < 2 || rows.Any(x => x.Length < 2)) throw new InvalidDataException("波谱需有表头及至少两行频率/谱密度。");
-            var f = rows.Select(x => WaveSeriesFile.Number(x[0])).ToArray();
-            var s = rows.Select(x => WaveSeriesFile.Number(x[1])).ToArray();
-            if (f.Any(x => x < 0) || s.Any(x => x < 0) || f.Zip(f.Skip(1), (a, b) => b <= a).Any(x => x))
-                throw new InvalidDataException("频率应非负且严格递增，谱密度应非负。");
-            return (f, s);
+            // WP-7 从首行开始读数值。跳过文字表头会让预览成功、实际计算失败。
+            var frequencies = new List<double>();
+            var densities = new List<double>();
+            foreach (string line in File.ReadLines(spectrumPath.Text))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+                string[] fields = WaveSeriesFile.Fields(line);
+                if (fields.Length < 2)
+                {
+                    throw new InvalidDataException("输入谱每行需要频率和谱密度两列，不带文字表头。");
+                }
+                double frequency = WaveSeriesFile.Number(fields[0]);
+                double density = WaveSeriesFile.Number(fields[1]);
+                if (frequency < 0 || density < 0)
+                {
+                    throw new InvalidDataException("频率和谱密度应为非负数。");
+                }
+                if (frequencies.Count > 0 && frequency <= frequencies[frequencies.Count - 1])
+                {
+                    throw new InvalidDataException("频率必须严格递增。");
+                }
+                frequencies.Add(frequency);
+                densities.Add(density);
+            }
+            if (frequencies.Count < 2)
+            {
+                throw new InvalidDataException("输入谱至少需要两个频率点。");
+            }
+            return (frequencies.ToArray(), densities.ToArray());
         }
 
         private void Preview()
@@ -75,25 +97,24 @@ namespace Page_switching.panel
                 var destination = Path.GetFullPath(outputPath.Text);
                 if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("输出路径不能覆盖输入谱。");
-                string N(decimal value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var prefix = new[] { N(depthInput.Value), "90", "0", "0", absorbInput.Checked ? "0.002" : N(stepInput.Value),
-                    N(countInput.Value), N(angleInput.Value), N(frequencyInput.Value), N(periodInput.Value),
-                    modeInput.SelectedIndex == 0 ? "2" : "3", N(seedInput.Value), (theoryInput.SelectedIndex + 1).ToString(),
-                    (sideInput.SelectedIndex + 1).ToString() };
-                status.Text = "正在调用WP-7.exe……";
-                await LegacyProgramRunner.RunAsync("WP-7.exe", "BasicParameters_user.dat", work =>
-                {
-                    var input = Path.Combine(work, "InputSpectra.dat");
-                    File.Copy(source, input);
-                    return [.. prefix, Path.Combine(work, "output.csv"), input];
-                }, destination, _lifetime.Token);
+                // 旧工程非吸收模式直接使用页面周期，频谱和输出路径不能互相覆盖。
+                status.Text = "正在调用 WP-7.exe……";
+                await WaveformGeneratorService.GenerateCustomSpectrumAsync(
+                    (double)depthInput.Value, (double)stepInput.Value, (int)countInput.Value,
+                    (double)angleInput.Value, (double)frequencyInput.Value, (double)periodInput.Value,
+                    (int)seedInput.Value, sideInput.SelectedIndex + 1, source, destination,
+                    _lifetime.Token);
                 if (IsDisposed) return;
                 var result = LegacyWaveSignal.Read(destination);
                 plot.HorizontalCaption = "Time (s)";
                 plot.VerticalCaption = "造波板位移(mm)";
                 plot.FirstCaption = "生成信号";
-                plot.SetSeries(Enumerable.Range(0, result.Displacement.Length).Select(i => i * result.Interval).ToArray(),
-                    result.Displacement, []);
+                double[] times = new double[result.Displacement.Length];
+                for (int i = 0; i < times.Length; i++)
+                {
+                    times[i] = i * result.Interval;
+                }
+                plot.SetSeries(times, result.Displacement, []);
                 status.Text = $"生成完成：{result.Displacement.Length:N0}点；{destination}";
                 OperationJournal.Record("自定义谱", status.Text);
             }

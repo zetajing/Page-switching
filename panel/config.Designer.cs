@@ -36,13 +36,7 @@ partial class Config
     private AntdUI.Panel waveGeneratorGroup;
         private AntdUI.Label waveGeneratorGroupCaption;
     private TableLayoutPanel waveGeneratorLayout;
-    private AntdUI.Label waveGeneratorPathLabel;
-    private AntdUI.Input waveGeneratorPathTextBox;
-    private AntdUI.Button browseWaveGeneratorButton;
-    private AntdUI.Button saveWaveGeneratorButton;
     private AntdUI.Label waveGeneratorStateLabel;
-    private AntdUI.Label waveGeneratorModeLabel;
-    private AntdUI.Select waveGeneratorModeComboBox;
     private AntdUI.Label waveProgramDirectoryLabel;
     private AntdUI.Input waveProgramDirectoryTextBox;
     private AntdUI.Button browseWaveProgramDirectoryButton;
@@ -118,21 +112,7 @@ partial class Config
         waveGeneratorGroup = new AntdUI.Panel();
             waveGeneratorGroupCaption = new AntdUI.Label();
         waveGeneratorLayout = new TableLayoutPanel();
-        waveGeneratorPathLabel = new AntdUI.Label();
-        waveGeneratorPathTextBox = new AntdUI.Input();
-            waveGeneratorPathTextBox.WaveSize = 0;
-            waveGeneratorPathTextBox.Radius = 6;
-        browseWaveGeneratorButton = new AntdUI.Button();
-            browseWaveGeneratorButton.Radius = 6;
-            browseWaveGeneratorButton.BorderWidth = 1F;
-        saveWaveGeneratorButton = new AntdUI.Button();
-            saveWaveGeneratorButton.Radius = 6;
         waveGeneratorStateLabel = new AntdUI.Label();
-        waveGeneratorModeLabel = new AntdUI.Label();
-        waveGeneratorModeComboBox = new AntdUI.Select();
-            waveGeneratorModeComboBox.WaveSize = 0;
-            waveGeneratorModeComboBox.Radius = 6;
-            waveGeneratorModeComboBox.List = true;
         waveProgramDirectoryLabel = new AntdUI.Label();
         waveProgramDirectoryTextBox = new AntdUI.Input();
             waveProgramDirectoryTextBox.WaveSize = 0;
@@ -212,7 +192,7 @@ partial class Config
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 130F));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 232F));
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 172F));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 156F));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
         rootLayout.Size = new Size(843, 842);
@@ -590,7 +570,7 @@ partial class Config
         waveGeneratorGroup.Margin = new Padding(2, 3, 2, 3);
         waveGeneratorGroup.Name = "waveGeneratorGroup";
         waveGeneratorGroup.Padding = new Padding(11, 32, 11, 8);
-        waveGeneratorGroup.Size = new Size(807, 166);
+        waveGeneratorGroup.Size = new Size(807, 106);
         waveGeneratorGroup.TabIndex = 3;
         // AntdUI 面板用独立标题标签保留原分组标题，布局仍可在 Designer 编辑。
             waveGeneratorGroupCaption.Text = "波形生成器";
@@ -612,94 +592,25 @@ partial class Config
         waveGeneratorLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90F));
         waveGeneratorLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112F));
         waveGeneratorLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0F));
-        waveGeneratorLayout.Controls.Add(waveGeneratorPathLabel, 0, 0);
-        waveGeneratorLayout.Controls.Add(waveGeneratorPathTextBox, 1, 0);
-        waveGeneratorLayout.Controls.Add(browseWaveGeneratorButton, 2, 0);
-        waveGeneratorLayout.Controls.Add(saveWaveGeneratorButton, 3, 0);
         waveGeneratorLayout.Controls.Add(waveGeneratorStateLabel, 1, 1);
-        waveGeneratorLayout.Controls.Add(waveGeneratorModeLabel, 0, 2);
-        waveGeneratorLayout.Controls.Add(waveGeneratorModeComboBox, 1, 2);
-        waveGeneratorLayout.Controls.Add(waveProgramDirectoryLabel, 0, 3);
-        waveGeneratorLayout.Controls.Add(waveProgramDirectoryTextBox, 1, 3);
-        waveGeneratorLayout.Controls.Add(browseWaveProgramDirectoryButton, 2, 3);
-        waveGeneratorLayout.Controls.Add(saveWaveProgramDirectoryButton, 3, 3);
+        waveGeneratorLayout.Controls.Add(waveProgramDirectoryLabel, 0, 0);
+        waveGeneratorLayout.Controls.Add(waveProgramDirectoryTextBox, 1, 0);
+        waveGeneratorLayout.Controls.Add(browseWaveProgramDirectoryButton, 2, 0);
+        waveGeneratorLayout.Controls.Add(saveWaveProgramDirectoryButton, 3, 0);
         waveGeneratorLayout.Dock = DockStyle.Fill;
         waveGeneratorLayout.Location = new Point(11, 32);
         waveGeneratorLayout.Margin = new Padding(2, 3, 2, 3);
         waveGeneratorLayout.Name = "waveGeneratorLayout";
-        waveGeneratorLayout.RowCount = 4;
+        waveGeneratorLayout.RowCount = 2;
         waveGeneratorLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
         waveGeneratorLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
-        waveGeneratorLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
-        waveGeneratorLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
         waveGeneratorLayout.Size = new Size(785, 126);
         waveGeneratorLayout.TabIndex = 0;
         //
-        // waveGeneratorPathLabel
-        //
-        waveGeneratorPathLabel.Dock = DockStyle.Fill;
-        waveGeneratorPathLabel.Font = new Font("Microsoft YaHei UI", 9F);
-        waveGeneratorPathLabel.ForeColor = Color.FromArgb(71, 85, 105);
-        waveGeneratorPathLabel.Location = new Point(2, 0);
-        waveGeneratorPathLabel.Margin = new Padding(2, 0, 2, 0);
-        waveGeneratorPathLabel.Name = "waveGeneratorPathLabel";
-        waveGeneratorPathLabel.Size = new Size(136, 34);
-        waveGeneratorPathLabel.TabIndex = 0;
-        waveGeneratorPathLabel.Text = "WFast.exe 路径";
-        waveGeneratorPathLabel.TextAlign = ContentAlignment.MiddleLeft;
-        //
-        // waveGeneratorPathTextBox
-        //
-        waveGeneratorPathTextBox.BackColor = Color.White;
-        waveGeneratorPathTextBox.Dock = DockStyle.Fill;
-        waveGeneratorPathTextBox.Font = new Font("Microsoft YaHei UI", 9F);
-        waveGeneratorPathTextBox.ForeColor = Color.FromArgb(15, 23, 42);
-        waveGeneratorPathTextBox.Location = new Point(142, 3);
-        waveGeneratorPathTextBox.Margin = new Padding(2, 3, 2, 3);
-        waveGeneratorPathTextBox.Name = "waveGeneratorPathTextBox";
-        waveGeneratorPathTextBox.Size = new Size(439, 23);
-        waveGeneratorPathTextBox.TabIndex = 1;
-        waveGeneratorPathTextBox.TextChanged += WaveGeneratorPathTextBox_TextChanged;
-        //
-        // browseWaveGeneratorButton
-        //
-        browseWaveGeneratorButton.BackColor = Color.FromArgb(248, 250, 252);
-            browseWaveGeneratorButton.DefaultBack = Color.FromArgb(248, 250, 252);
-        browseWaveGeneratorButton.Cursor = Cursors.Hand;
-        browseWaveGeneratorButton.Dock = DockStyle.Fill;
-        browseWaveGeneratorButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
-        browseWaveGeneratorButton.BackHover = Color.FromArgb(226, 232, 240);
-        browseWaveGeneratorButton.Font = new Font("Microsoft YaHei UI", 9F);
-        browseWaveGeneratorButton.ForeColor = Color.FromArgb(15, 23, 42);
-        browseWaveGeneratorButton.Location = new Point(585, 3);
-        browseWaveGeneratorButton.Margin = new Padding(2, 3, 2, 3);
-        browseWaveGeneratorButton.Name = "browseWaveGeneratorButton";
-        browseWaveGeneratorButton.Size = new Size(86, 28);
-        browseWaveGeneratorButton.TabIndex = 2;
-        browseWaveGeneratorButton.Text = "浏览...";
-        browseWaveGeneratorButton.Click += BrowseWaveGeneratorButton_Click;
-        //
-        // saveWaveGeneratorButton
-        //
-        saveWaveGeneratorButton.BackColor = Color.FromArgb(29, 78, 216);
-            saveWaveGeneratorButton.DefaultBack = Color.FromArgb(29, 78, 216);
-        saveWaveGeneratorButton.Cursor = Cursors.Hand;
-        saveWaveGeneratorButton.Dock = DockStyle.Fill;
-        saveWaveGeneratorButton.BorderWidth = 0;
-        saveWaveGeneratorButton.BackHover = Color.FromArgb(30, 64, 175);
-        saveWaveGeneratorButton.Font = new Font("Microsoft YaHei UI", 9F);
-        saveWaveGeneratorButton.ForeColor = Color.White;
-        saveWaveGeneratorButton.Location = new Point(675, 3);
-        saveWaveGeneratorButton.Margin = new Padding(2, 3, 2, 3);
-        saveWaveGeneratorButton.Name = "saveWaveGeneratorButton";
-        saveWaveGeneratorButton.Size = new Size(108, 28);
-        saveWaveGeneratorButton.TabIndex = 3;
-        saveWaveGeneratorButton.Text = "保存方案";
-        saveWaveGeneratorButton.Click += SaveWaveGeneratorButton_Click;
-        //
         // waveGeneratorStateLabel
         //
-        waveGeneratorLayout.SetColumnSpan(waveGeneratorStateLabel, 2);
+        waveGeneratorLayout.SetColumnSpan(waveGeneratorStateLabel, 3);
+        waveGeneratorStateLabel.Text = "非吸收模式    规则波及不规则波 WP-5-6.exe    自定义谱 WP-7.exe";
         waveGeneratorStateLabel.Dock = DockStyle.Fill;
         waveGeneratorStateLabel.Font = new Font("Microsoft YaHei UI", 8F);
         waveGeneratorStateLabel.Location = new Point(142, 34);
@@ -708,33 +619,6 @@ partial class Config
         waveGeneratorStateLabel.Size = new Size(529, 24);
         waveGeneratorStateLabel.TabIndex = 3;
         waveGeneratorStateLabel.TextAlign = ContentAlignment.MiddleLeft;
-        //
-        // waveGeneratorModeLabel
-        //
-        waveGeneratorModeLabel.Dock = DockStyle.Fill;
-        waveGeneratorModeLabel.Font = new Font("Microsoft YaHei UI", 9F);
-        waveGeneratorModeLabel.ForeColor = Color.FromArgb(71, 85, 105);
-        waveGeneratorModeLabel.Location = new Point(2, 58);
-        waveGeneratorModeLabel.Margin = new Padding(2, 0, 2, 0);
-        waveGeneratorModeLabel.Name = "waveGeneratorModeLabel";
-        waveGeneratorModeLabel.Size = new Size(136, 34);
-        waveGeneratorModeLabel.TabIndex = 4;
-        waveGeneratorModeLabel.Text = "生成方案";
-        waveGeneratorModeLabel.TextAlign = ContentAlignment.MiddleLeft;
-        //
-        // waveGeneratorModeComboBox
-        //
-        waveGeneratorModeComboBox.BackColor = Color.White;
-        waveGeneratorLayout.SetColumnSpan(waveGeneratorModeComboBox, 3);
-        waveGeneratorModeComboBox.Dock = DockStyle.Left;
-        waveGeneratorModeComboBox.Font = new Font("Microsoft YaHei UI", 9F);
-        waveGeneratorModeComboBox.ForeColor = Color.FromArgb(15, 23, 42);
-        waveGeneratorModeComboBox.Location = new Point(142, 61);
-        waveGeneratorModeComboBox.Margin = new Padding(2, 3, 2, 3);
-        waveGeneratorModeComboBox.Name = "waveGeneratorModeComboBox";
-        waveGeneratorModeComboBox.Size = new Size(280, 25);
-        waveGeneratorModeComboBox.TabIndex = 5;
-        waveGeneratorModeComboBox.SelectedIndexChanged += WaveGeneratorModeComboBox_SelectedIndexChanged;
         //
         // waveProgramDirectoryLabel
         //

@@ -42,15 +42,15 @@ edited["OperationLogDirectory"] = "现场日志";
 File.WriteAllText(path, edited.ToJsonString());
 
 AppSettings.Save(("AdsAmsNetId", "192.168.2.8.1.1"), ("AdsTcpRouterEnabled", true));
-AppSettings.Save(("WaveHeightMeterPort", 503), ("DatabaseEnabled", false), ("WaveGeneratorMode", "WaveMaker"));
+AppSettings.Save(("WaveHeightMeterPort", 503), ("DatabaseEnabled", false), ("CustomSetting", "Example"));
 var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
 Check(saved["AdsTcpRouterEnabled"]!.GetValue<bool>() && saved["WaveHeightMeterPort"]!.GetValue<int>() == 503,
     "不同页面保存后保留数字、开关及其他页面配置");
-Check(saved["DatabaseEnabled"]!.GetValue<bool>() == false && saved["WaveGeneratorMode"]!.GetValue<string>() == "WaveMaker",
+Check(saved["DatabaseEnabled"]!.GetValue<bool>() == false && saved["CustomSetting"]!.GetValue<string>() == "Example",
     "数据库和波形设置写入同一文件");
 Check(saved["OperationLogDirectory"]!.GetValue<string>() == "现场日志", "页面保存保留手工编辑的字段");
 Check(startupAds["AdsAmsNetId"] == "192.168.2.5.1.1", "保存不改变当前 ADS 启动快照");
-Check(AppSettings.Read("WaveGeneratorMode") == "WaveMaker", "程序内立即读到保存后的值");
+Check(AppSettings.Read("CustomSetting") == "Example", "程序内立即读到保存后的值");
 AppSettings.Initialize();
 Check(AppSettings.Read("AdsAmsNetId") == "192.168.2.8.1.1", "重启从 JSON 读取最新保存的值");
 Check(AppSettings.ReadAxisHomeOffset(1) == 0, "旧 JSON 默认零偏移");

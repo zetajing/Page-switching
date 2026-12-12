@@ -40,10 +40,6 @@ namespace Page_switching.panel
         internal AntdUI.Input irregularMinimumPeriodTextBox;
         private AntdUI.Label irregularMaximumPeriodLabel;
         internal AntdUI.Input irregularMaximumPeriodTextBox;
-        private AntdUI.Label irregularMinimumDifferencePeriodLabel;
-        internal AntdUI.Input irregularMinimumDifferencePeriodTextBox;
-        private AntdUI.Label irregularMaximumDifferencePeriodLabel;
-        internal AntdUI.Input irregularMaximumDifferencePeriodTextBox;
         private AntdUI.Label irregularNegativeDirectionLabel;
         internal AntdUI.Input irregularNegativeDirectionTextBox;
         private AntdUI.Label irregularPositiveDirectionLabel;
@@ -139,14 +135,6 @@ namespace Page_switching.panel
             irregularMaximumPeriodTextBox = new AntdUI.Input();
             irregularMaximumPeriodTextBox.WaveSize = 0;
             irregularMaximumPeriodTextBox.Radius = 6;
-            irregularMinimumDifferencePeriodLabel = new AntdUI.Label();
-            irregularMinimumDifferencePeriodTextBox = new AntdUI.Input();
-            irregularMinimumDifferencePeriodTextBox.WaveSize = 0;
-            irregularMinimumDifferencePeriodTextBox.Radius = 6;
-            irregularMaximumDifferencePeriodLabel = new AntdUI.Label();
-            irregularMaximumDifferencePeriodTextBox = new AntdUI.Input();
-            irregularMaximumDifferencePeriodTextBox.WaveSize = 0;
-            irregularMaximumDifferencePeriodTextBox.Radius = 6;
             irregularNegativeDirectionLabel = new AntdUI.Label();
             irregularNegativeDirectionTextBox = new AntdUI.Input();
             irregularNegativeDirectionTextBox.WaveSize = 0;
@@ -276,24 +264,19 @@ namespace Page_switching.panel
             irregularParameterLayout.Controls.Add(irregularMinimumPeriodTextBox, 1, 7);
             irregularParameterLayout.Controls.Add(irregularMaximumPeriodLabel, 2, 7);
             irregularParameterLayout.Controls.Add(irregularMaximumPeriodTextBox, 3, 7);
-            irregularParameterLayout.Controls.Add(irregularMinimumDifferencePeriodLabel, 0, 8);
-            irregularParameterLayout.Controls.Add(irregularMinimumDifferencePeriodTextBox, 1, 8);
-            irregularParameterLayout.Controls.Add(irregularMaximumDifferencePeriodLabel, 2, 8);
-            irregularParameterLayout.Controls.Add(irregularMaximumDifferencePeriodTextBox, 3, 8);
-            irregularParameterLayout.Controls.Add(irregularNegativeDirectionLabel, 0, 9);
-            irregularParameterLayout.Controls.Add(irregularNegativeDirectionTextBox, 1, 9);
-            irregularParameterLayout.Controls.Add(irregularPositiveDirectionLabel, 2, 9);
-            irregularParameterLayout.Controls.Add(irregularPositiveDirectionTextBox, 3, 9);
-            irregularParameterLayout.Controls.Add(irregularOutputLabel, 0, 10);
-            irregularParameterLayout.Controls.Add(irregularOutputTextBox, 1, 10);
-            irregularParameterLayout.Controls.Add(irregularBrowseOutputButton, 3, 10);
-            irregularParameterLayout.Controls.Add(irregularGenerateButton, 0, 11);
-            irregularParameterLayout.Controls.Add(irregularStatusLabel, 2, 11);
+            irregularParameterLayout.Controls.Add(irregularNegativeDirectionLabel, 0, 8);
+            irregularParameterLayout.Controls.Add(irregularNegativeDirectionTextBox, 1, 8);
+            irregularParameterLayout.Controls.Add(irregularPositiveDirectionLabel, 2, 8);
+            irregularParameterLayout.Controls.Add(irregularPositiveDirectionTextBox, 3, 8);
+            irregularParameterLayout.Controls.Add(irregularOutputLabel, 0, 9);
+            irregularParameterLayout.Controls.Add(irregularOutputTextBox, 1, 9);
+            irregularParameterLayout.Controls.Add(irregularBrowseOutputButton, 3, 9);
+            irregularParameterLayout.Controls.Add(irregularGenerateButton, 0, 10);
+            irregularParameterLayout.Controls.Add(irregularStatusLabel, 2, 10);
             irregularParameterLayout.Dock = DockStyle.Top;
             irregularParameterLayout.Location = new Point(10, 32);
             irregularParameterLayout.Name = "irregularParameterLayout";
-            irregularParameterLayout.RowCount = 12;
-            irregularParameterLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            irregularParameterLayout.RowCount = 11;
             irregularParameterLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             irregularParameterLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             irregularParameterLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
@@ -431,6 +414,7 @@ namespace Page_switching.panel
             irregularDirectionTextBox.Name = "irregularDirectionTextBox";
             irregularDirectionTextBox.Size = new Size(109, 23);
             irregularDirectionTextBox.TabIndex = 9;
+            irregularDirectionTextBox.ReadOnly = true;
             irregularDirectionTextBox.Text = "90";
             //
             // irregularDepthLabel
@@ -707,56 +691,6 @@ namespace Page_switching.panel
             irregularMaximumPeriodTextBox.Size = new Size(133, 23);
             irregularMaximumPeriodTextBox.TabIndex = 31;
             irregularMaximumPeriodTextBox.Text = "4.0";
-            //
-            // irregularMinimumDifferencePeriodLabel
-            //
-            irregularMinimumDifferencePeriodLabel.Dock = DockStyle.Fill;
-            irregularMinimumDifferencePeriodLabel.Font = new Font("Microsoft YaHei UI", 8.5F);
-            irregularMinimumDifferencePeriodLabel.ForeColor = Color.FromArgb(71, 85, 105);
-            irregularMinimumDifferencePeriodLabel.Location = new Point(3, 272);
-            irregularMinimumDifferencePeriodLabel.Name = "irregularMinimumDifferencePeriodLabel";
-            irregularMinimumDifferencePeriodLabel.Size = new Size(94, 34);
-            irregularMinimumDifferencePeriodLabel.TabIndex = 32;
-            irregularMinimumDifferencePeriodLabel.Text = "最小差频";
-            irregularMinimumDifferencePeriodLabel.TextAlign = ContentAlignment.MiddleLeft;
-            //
-            // irregularMinimumDifferencePeriodTextBox
-            //
-            irregularMinimumDifferencePeriodTextBox.BackColor = Color.White;
-            irregularMinimumDifferencePeriodTextBox.Dock = DockStyle.Fill;
-            irregularMinimumDifferencePeriodTextBox.Font = new Font("Microsoft YaHei UI", 9F);
-            irregularMinimumDifferencePeriodTextBox.ForeColor = Color.FromArgb(15, 23, 42);
-            irregularMinimumDifferencePeriodTextBox.Location = new Point(103, 277);
-            irregularMinimumDifferencePeriodTextBox.Margin = new Padding(3, 5, 3, 5);
-            irregularMinimumDifferencePeriodTextBox.Name = "irregularMinimumDifferencePeriodTextBox";
-            irregularMinimumDifferencePeriodTextBox.Size = new Size(109, 23);
-            irregularMinimumDifferencePeriodTextBox.TabIndex = 33;
-            irregularMinimumDifferencePeriodTextBox.Text = "0.2";
-            //
-            // irregularMaximumDifferencePeriodLabel
-            //
-            irregularMaximumDifferencePeriodLabel.Dock = DockStyle.Fill;
-            irregularMaximumDifferencePeriodLabel.Font = new Font("Microsoft YaHei UI", 8.5F);
-            irregularMaximumDifferencePeriodLabel.ForeColor = Color.FromArgb(71, 85, 105);
-            irregularMaximumDifferencePeriodLabel.Location = new Point(218, 272);
-            irregularMaximumDifferencePeriodLabel.Name = "irregularMaximumDifferencePeriodLabel";
-            irregularMaximumDifferencePeriodLabel.Size = new Size(94, 34);
-            irregularMaximumDifferencePeriodLabel.TabIndex = 34;
-            irregularMaximumDifferencePeriodLabel.Text = "最大差频";
-            irregularMaximumDifferencePeriodLabel.TextAlign = ContentAlignment.MiddleLeft;
-            //
-            // irregularMaximumDifferencePeriodTextBox
-            //
-            irregularMaximumDifferencePeriodTextBox.BackColor = Color.White;
-            irregularMaximumDifferencePeriodTextBox.Dock = DockStyle.Fill;
-            irregularMaximumDifferencePeriodTextBox.Font = new Font("Microsoft YaHei UI", 9F);
-            irregularMaximumDifferencePeriodTextBox.ForeColor = Color.FromArgb(15, 23, 42);
-            irregularMaximumDifferencePeriodTextBox.Location = new Point(318, 277);
-            irregularMaximumDifferencePeriodTextBox.Margin = new Padding(3, 5, 3, 5);
-            irregularMaximumDifferencePeriodTextBox.Name = "irregularMaximumDifferencePeriodTextBox";
-            irregularMaximumDifferencePeriodTextBox.Size = new Size(133, 23);
-            irregularMaximumDifferencePeriodTextBox.TabIndex = 35;
-            irregularMaximumDifferencePeriodTextBox.Text = "10";
             //
             // irregularNegativeDirectionLabel
             //

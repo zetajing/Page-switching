@@ -40,9 +40,7 @@ internal static class WaveAnalysisService
         measured[0] = 0;
         if (measured.Any(x => !double.IsFinite(x))) throw new InvalidDataException("采样幅值过大，谱密度计算溢出。");
         measured = Smooth(measured, smoothPasses, smoothPoints);
-        var parameters = new IrregularWaveParameters(1, period, height, 0, series.Interval, n,
-            0, 0, gamma, 0, 0.1, 10, 0, 0, 0, 0, 2, spectrum, 1, 1);
-        var density = WaveMakerWaveGenerator.CreateSpectrum(parameters);
+        var density = TheoreticalSpectrum.Create(spectrum, height, period, gamma);
         var theoretical = frequencies.Select(density).ToArray();
         var waves = GetWaves(centered, series.Interval);
         var stats = GetStatistics(waves);

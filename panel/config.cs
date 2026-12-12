@@ -29,30 +29,9 @@ public partial class Config : UserControl
     // 加载 ADS 和波形程序配置后，再按当前选项更新控件可用状态。
     private void LoadSettings()
     {
-        LoadWaveGeneratorSettings();
-        LoadRouterSettings();
-        UpdateWaveGeneratorState();
-        UpdateInputState();
-    }
-
-    private void LoadWaveGeneratorSettings()
-    {
-        waveGeneratorModeComboBox.Items.AddRange(new object[] { "外部 WFast.exe", "WaveMaker 内置算法", "旧 WP-5-6.exe" });
-        string mode = Read("WaveGeneratorMode", "ExternalExe");
-        if (mode == "WaveMaker")
-        {
-            waveGeneratorModeComboBox.SelectedIndex = 1;
-        }
-        else if (mode == "LegacyExe")
-        {
-            waveGeneratorModeComboBox.SelectedIndex = 2;
-        }
-        else
-        {
-            waveGeneratorModeComboBox.SelectedIndex = 0;
-        }
-        waveGeneratorPathTextBox.Text = Read("WaveGeneratorPath");
         waveProgramDirectoryTextBox.Text = WaveProgramSettings.ProgramDirectory;
+        LoadRouterSettings();
+        UpdateInputState();
     }
 
     private void LoadRouterSettings()
@@ -174,27 +153,6 @@ public partial class Config : UserControl
         return DatabaseStore.Normalize(AddSqlServerCredentials(connectionString, userName, password));
     }
 
-    // 打开文件选择框，让用户选择波形生成程序。
-    private void BrowseWaveGeneratorButton_Click(object? sender, EventArgs e)
-    {
-        using var dialog = new OpenFileDialog
-        {
-            Filter = "WFast 程序 (WFast.exe)|WFast.exe|所有程序 (*.exe)|*.exe",
-            Title = "选择 WFast.exe"
-        };
-
-        if (File.Exists(waveGeneratorPathTextBox.Text.Trim()))
-        {
-            dialog.FileName = waveGeneratorPathTextBox.Text.Trim();
-        }
-
-        if (dialog.ShowDialog() == DialogResult.OK)
-        {
-            waveGeneratorPathTextBox.Text = dialog.FileName;
-            UpdateWaveGeneratorState();
-        }
-    }
-
     private void BrowseWaveProgramDirectoryButton_Click(object? sender, EventArgs e)
     {
         using var dialog = new FolderBrowserDialog
@@ -218,102 +176,6 @@ public partial class Config : UserControl
         catch (Exception ex)
         {
             ShowSaveResult("波形程序目录保存失败：" + ex.Message, UiPalette.Danger);
-        }
-    }
-
-    // 路径文字变化后重新检查波形生成程序是否有效。
-    private void WaveGeneratorPathTextBox_TextChanged(object? sender, EventArgs e)
-    {
-        UpdateWaveGeneratorState();
-    }
-
-    // 生成方案变化后更新路径输入框和状态提示。
-    private void WaveGeneratorModeComboBox_SelectedIndexChanged(object? sender, EventArgs e)
-    {
-        UpdateWaveGeneratorState();
-    }
-
-    // 验证并保存波形生成程序路径。
-    private void SaveWaveGeneratorButton_Click(object? sender, EventArgs e)
-    {
-        try
-        {
-            var path = waveGeneratorPathTextBox.Text.Trim();
-            var useWaveMaker = IsWaveMakerModeSelected();
-            ValidateWaveProgramDirectory(requireGenerator: true);
-            if (IsLegacyModeSelected())
-            {
-                var settingsPath = AppSettings.Save(("WaveGeneratorMode", nameof(WaveformGeneratorMode.LegacyExe)),
-                    ("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
-                ShowSaveResult("已启用旧WP-5-6.exe，输出旧格式造波板位移。", UiPalette.Success,
-                    $"旧 WP-5-6.exe 方案已保存到 {settingsPath}。");
-                UpdateWaveGeneratorState();
-                return;
-            }
-            if (!useWaveMaker && string.IsNullOrWhiteSpace(path))
-            {
-                throw new InvalidOperationException("请先选择 WFast.exe 文件。");
-            }
-
-            if (!useWaveMaker && !File.Exists(path))
-            {
-                throw new InvalidOperationException("WFast.exe 路径不存在。");
-            }
-
-            var mode = useWaveMaker ? nameof(WaveformGeneratorMode.WaveMaker)
-                : nameof(WaveformGeneratorMode.ExternalExe);
-            var savedPath = AppSettings.Save(
-                ("WaveGeneratorMode", mode),
-                ("WaveGeneratorPath", path),
-                ("WaveProgramDirectory", waveProgramDirectoryTextBox.Text.Trim()));
-
-            waveGeneratorStateLabel.Text = useWaveMaker
-                ? "已启用 WaveMaker 内置算法，不需要 WFast.exe"
-                : "已保存 WFast.exe 路径，波形页面可以直接生成";
-            waveGeneratorStateLabel.ForeColor = UiPalette.Success;
-            ShowSaveResult(useWaveMaker ? "WaveMaker 内置方案保存成功。" : "WFast.exe 方案保存成功。", UiPalette.Success,
-                $"波形生成方案已保存到 {savedPath}。");
-        }
-        catch (Exception ex)
-        {
-            ShowSaveResult("波形程序设置保存失败：" + ex.Message, UiPalette.Danger);
-        }
-    }
-
-    // 根据文件是否存在更新路径状态提示。
-    private void UpdateWaveGeneratorState()
-    {
-        var useWaveMaker = IsWaveMakerModeSelected();
-        waveGeneratorPathTextBox.Enabled = !useWaveMaker && !IsLegacyModeSelected();
-        browseWaveGeneratorButton.Enabled = !useWaveMaker && !IsLegacyModeSelected();
-        if (IsLegacyModeSelected())
-        {
-            waveGeneratorStateLabel.Text = "从下方波形程序目录调用WP-5-6.exe，生成旧格式造波板位移。";
-            waveGeneratorStateLabel.ForeColor = UiPalette.SecondaryText;
-            return;
-        }
-        if (useWaveMaker)
-        {
-            waveGeneratorStateLabel.Text = "已选择 WaveMaker 内置算法，不需要配置 WFast.exe";
-            waveGeneratorStateLabel.ForeColor = UiPalette.Success;
-            return;
-        }
-
-        var path = waveGeneratorPathTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            waveGeneratorStateLabel.Text = "未配置，波形生成页面运行时会提示设置路径";
-            waveGeneratorStateLabel.ForeColor = UiPalette.Warning;
-        }
-        else if (File.Exists(path))
-        {
-            waveGeneratorStateLabel.Text = "已找到 WFast.exe";
-            waveGeneratorStateLabel.ForeColor = UiPalette.Success;
-        }
-        else
-        {
-            waveGeneratorStateLabel.Text = "路径不存在，请重新选择 WFast.exe";
-            waveGeneratorStateLabel.ForeColor = UiPalette.Danger;
         }
     }
 
@@ -399,13 +261,11 @@ public partial class Config : UserControl
         }
     }
 
-    private void ValidateWaveProgramDirectory(bool requireGenerator = false)
+    private void ValidateWaveProgramDirectory()
     {
         var directory = waveProgramDirectoryTextBox.Text.Trim();
         if (directory.Length > 0 && !Directory.Exists(directory))
             throw new InvalidOperationException("波形程序目录不存在。");
-        if (requireGenerator && IsLegacyModeSelected() && (directory.Length == 0 || !File.Exists(Path.Combine(directory, "WP-5-6.exe"))))
-            throw new InvalidOperationException("请在波形程序目录中选择包含WP-5-6.exe的文件夹。");
     }
 
     // 检查 AMS Net ID 是否为六段字节数字。
@@ -504,7 +364,4 @@ public partial class Config : UserControl
     private static string ReadConnectionValue(DbConnectionStringBuilder builder, string key) =>
         builder.TryGetValue(key, out var value) ? Convert.ToString(value) ?? string.Empty : string.Empty;
 
-    // 判断当前是否选择 WaveMaker 内置方案。
-    private bool IsWaveMakerModeSelected() => waveGeneratorModeComboBox.SelectedIndex == 1;
-    private bool IsLegacyModeSelected() => waveGeneratorModeComboBox.SelectedIndex == 2;
 }
