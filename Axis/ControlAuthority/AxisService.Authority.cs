@@ -81,8 +81,8 @@ public sealed partial class AxisService
                     long writeStartedAt = Environment.TickCount64;
                     try
                     {
-                        await client.WriteAsync(new WriteRequest(client.DeviceId, StationPrefix + ".udiHeartbeat",
-                            DataType.UInt32, _authorityHeartbeat), token).ConfigureAwait(false);
+                        await WriteAdsValueAsync(client, StationPrefix + ".udiHeartbeat",
+                            DataType.UInt32, _authorityHeartbeat, token).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -96,8 +96,8 @@ public sealed partial class AxisService
                     if (_waveActive && HasControlAuthority)
                     {
                         _waveHeartbeat = unchecked(_waveHeartbeat + 1);
-                        await client.WriteAsync(new WriteRequest(client.DeviceId, "GVL_motion.udiHeartbeat",
-                            DataType.UInt32, _waveHeartbeat), token).ConfigureAwait(false);
+                        await WriteAdsValueAsync(client, "GVL_motion.udiHeartbeat",
+                            DataType.UInt32, _waveHeartbeat, token).ConfigureAwait(false);
                     }
                     var result = await client.ReadManyAsync(
                     [
@@ -190,10 +190,10 @@ public sealed partial class AxisService
             {
                 var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 未连接");
                 // 最后提交序号，PLC 不会在 action 尚未写完整时提前受理。
-                await client.WriteAsync(new WriteRequest(client.DeviceId, StationPrefix + ".nAction",
-                    DataType.UInt16, (ushort)(release ? 2 : 1)), token).ConfigureAwait(false);
-                await client.WriteAsync(new WriteRequest(client.DeviceId, StationPrefix + ".udiRequestSequence",
-                    DataType.UInt32, sequence), token).ConfigureAwait(false);
+                await WriteAdsValueAsync(client, StationPrefix + ".nAction",
+                    DataType.UInt16, (ushort)(release ? 2 : 1), token).ConfigureAwait(false);
+                await WriteAdsValueAsync(client, StationPrefix + ".udiRequestSequence",
+                    DataType.UInt32, sequence, token).ConfigureAwait(false);
             }
             finally { _operationGate.Release(); }
 

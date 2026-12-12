@@ -37,7 +37,7 @@ public sealed partial class AxisService
     {
         try
         {
-            await WaveAccessAsync((client, ct) => client.WriteAsync(new WriteRequest(client.DeviceId, symbol, type, value), ct), token);
+            await WaveAccessAsync((client, ct) => WriteAdsValueAsync(client, symbol, type, value, ct), token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

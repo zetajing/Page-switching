@@ -319,15 +319,11 @@ public sealed partial class AxisService
                 if (magnitude > limit)
                     throw new InvalidOperationException($"轴 {axisNumber} 的点动速度 {magnitude} 超过当前上限 {limit}。");
                 RequireControlAuthority();
-                await client.WriteAsync(
-                    new WriteRequest(client.DeviceId, map.JogSpeedCommand, DataType.Double, magnitude),
-                    cancellationToken).ConfigureAwait(false);
+                await WriteAdsValueAsync(client, map.JogSpeedCommand, DataType.Double, magnitude, cancellationToken).ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            await client.WriteAsync(
-                new WriteRequest(client.DeviceId, commandSymbol, DataType.Bool, start),
-                cancellationToken).ConfigureAwait(false);
+            await WriteAdsValueAsync(client, commandSymbol, DataType.Bool, start, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

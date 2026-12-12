@@ -1,3 +1,4 @@
+using InduLink.Abstractions;
 using System.Runtime.CompilerServices;
 using InduLink.Protocols.Ads;
 
@@ -125,55 +126,77 @@ public sealed partial class AxisService : IDisposable
                 return;
             }
 
-            // 失联客户端仍持有本机 ADS 端口和符号句柄，替换前必须释放。
-            AdsClient? previousClient;
-            lock (_stateSync)
-            {
-                previousClient = _adsClient;
-                _adsClient = null;
-            }
-            _authorityStatus = ControlAuthorityStatus.Unavailable("ADS 正在连接");
-            UpdateAxisSnapshots(CreateUnavailableSnapshots("ADS 正在连接"));
-            previousClient?.Dispose();
-
-            var client = new AdsClient(new AdsClientOptions
-            {
-                DeviceId = "beckhoff-plc",
-                AmsNetId = _options.AmsNetId,
-                Port = _options.AdsPort,
-                ConnectTimeoutMilliseconds = _options.ConnectTimeoutMilliseconds,
-                OperationTimeoutMilliseconds = _options.OperationTimeoutMilliseconds,
-                ValidateTargetStateOnConnect = true,
-                EnableSumCommands = true
-            });
-
-            try
-            {
-                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                lock (_stateSync)
-                {
-                    _adsClient = client;
-                    _lastError = null;
-                }
-                StartAuthorityLoop();
-            }
-            catch (Exception ex)
-            {
-                lock (_stateSync)
-                {
-                    _adsClient = null;
-                    _lastError = AdsDiagnostics.DescribeException(ex);
-                }
-                client.Dispose();
-
-                throw;
-            }
+            ReleaseDisconnectedClient();
+            await ConnectControlClientAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _operationGate.Release();
         }
+    }
+
+    private AdsClient? DetachControlClient()
+    {
+        lock (_stateSync)
+        {
+            var client = _adsClient;
+            _adsClient = null;
+            return client;
+        }
+    }
+
+    private void ReleaseDisconnectedClient()
+    {
+        // 重连前先释放旧端口和句柄，避免界面继续显示失效反馈。
+        var previous_client = DetachControlClient();
+        _authorityStatus = ControlAuthorityStatus.Unavailable("ADS 正在连接");
+        UpdateAxisSnapshots(CreateUnavailableSnapshots("ADS 正在连接"));
+        previous_client?.Dispose();
+    }
+
+    private async Task ConnectControlClientAsync(CancellationToken cancellationToken)
+    {
+        var client = new AdsClient(new AdsClientOptions
+        {
+            DeviceId = "beckhoff-plc",
+            AmsNetId = _options.AmsNetId,
+            Port = _options.AdsPort,
+            ConnectTimeoutMilliseconds = _options.ConnectTimeoutMilliseconds,
+            OperationTimeoutMilliseconds = _options.OperationTimeoutMilliseconds,
+            ValidateTargetStateOnConnect = true,
+            EnableSumCommands = true
+        });
+
+        try
+        {
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_stateSync)
+            {
+                _adsClient = client;
+                _lastError = null;
+            }
+            StartAuthorityLoop();
+        }
+        catch (Exception ex)
+        {
+            lock (_stateSync)
+            {
+                _adsClient = null;
+                _lastError = AdsDiagnostics.DescribeException(ex);
+            }
+            client.Dispose();
+
+            throw;
+        }
+    }
+
+    // 调用方持有操作锁并检查权限。排故时在此查看实际符号、类型和值。
+    private static Task WriteAdsValueAsync(AdsClient client, string symbol, DataType type,
+        object value, CancellationToken token)
+    {
+        var request = new WriteRequest(client.DeviceId, symbol, type, value);
+        return client.WriteAsync(request, token);
     }
 
     // 断开 ADS 连接并释放客户端。
@@ -189,12 +212,7 @@ public sealed partial class AxisService : IDisposable
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            AdsClient? client;
-            lock (_stateSync)
-            {
-                client = _adsClient;
-                _adsClient = null;
-            }
+            var client = DetachControlClient();
             UpdateAxisSnapshots(CreateUnavailableSnapshots("ADS 未连接"));
 
             if (client is not null)
