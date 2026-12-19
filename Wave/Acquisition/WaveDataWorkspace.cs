@@ -7,6 +7,7 @@ namespace Page_switching;
 // 统一管理标定、采集文件和任务索引；各页面共用这一份工作区。
 public sealed class WaveDataWorkspace : IDisposable
 {
+    private const int FLUSH_INTERVAL_SAMPLES = 50;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
     private readonly Dictionary<int, WaveCalibrationProfile> _profiles = new();
@@ -32,10 +33,14 @@ public sealed class WaveDataWorkspace : IDisposable
         {
             try
             {
-                foreach (var profile in JsonSerializer.Deserialize<List<WaveCalibrationProfile>>(File.ReadAllText(path)) ?? [])
+                string json = File.ReadAllText(path);
+                var profiles = JsonSerializer.Deserialize<List<WaveCalibrationProfile>>(json);
+                foreach (var profile in profiles ?? [])
                 {
                     if (profile.Channel is >= 1 and <= 6)
+                    {
                         _profiles[profile.Channel] = profile;
+                    }
                 }
             }
             catch (Exception ex)
@@ -92,7 +97,11 @@ public sealed class WaveDataWorkspace : IDisposable
             throw new NotSupportedException("通道 2–6 的设备协议尚未确认，当前只允许通道 1 实采。");
         lock (_gate)
         {
-            if (_activeManifest is not null) throw new InvalidOperationException("已有采集任务正在运行。");
+            if (_activeManifest is not null)
+            {
+                throw new InvalidOperationException("已有采集任务正在运行。");
+            }
+
             var id = Guid.NewGuid();
             var folder = Path.Combine(RootDirectory, "sessions", id.ToString("N"));
             Directory.CreateDirectory(folder);
@@ -126,6 +135,7 @@ public sealed class WaveDataWorkspace : IDisposable
         }
     }
 
+    /// <summary>更新通道原始值，按已保存的标定换算，只有活动任务选中的通道写入 CSV。</summary>
     public WaveSample RecordRawSample(int channel, DateTimeOffset timestamp, int rawCount)
     {
         ValidateChannel(channel);
@@ -133,27 +143,48 @@ public sealed class WaveDataWorkspace : IDisposable
         lock (_gate)
         {
             _latestRaw[channel] = rawCount;
-            _profiles.TryGetValue(channel, out var profile);
+
+            // 未标定时保留空水位。原始计数仍可预览，但不能直接当作毫米写入文件。
+            double? calibrated_value = null;
+            string calibration_version = string.Empty;
+            if (_profiles.TryGetValue(channel, out var profile))
+            {
+                calibrated_value = profile.Convert(rawCount);
+                calibration_version = profile.Version;
+            }
+
             var manifest = _activeManifest;
-            sample = new WaveSample(manifest?.SessionId ?? Guid.Empty, channel, timestamp, rawCount,
-                profile?.Convert(rawCount), profile?.Version ?? "");
+            Guid session_id = manifest?.SessionId ?? Guid.Empty;
+            sample = new WaveSample(session_id, channel, timestamp, rawCount, calibrated_value, calibration_version);
+
             if (manifest is not null && manifest.Channels.Contains(channel))
             {
-                _activeWriter!.WriteLine(SerializeSample(sample));
+                string csv_line = SerializeSample(sample);
+                _activeWriter!.WriteLine(csv_line);
                 manifest.SampleCount++;
-                if (manifest.SampleCount % 50 == 0)
+
+                // 每 50 点刷新 CSV 和任务索引，最后不足 50 点的部分在结束任务时刷新。
+                if (manifest.SampleCount % FLUSH_INTERVAL_SAMPLES == 0)
                 {
                     _activeWriter.Flush();
                     SaveManifest(manifest);
                 }
             }
         }
-        if (SampleRecorded is { } handlers)
+        // 离开文件锁后再通知页面，单个订阅者失败不影响其他订阅者。
+        var handlers = SampleRecorded;
+        if (handlers is not null)
         {
             foreach (EventHandler<WaveSample> handler in handlers.GetInvocationList())
             {
-                try { handler(this, sample); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine("采集页面刷新失败：" + ex); }
+                try
+                {
+                    handler(this, sample);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine("采集页面刷新失败：" + ex);
+                }
             }
         }
         return sample;
@@ -190,25 +221,40 @@ public sealed class WaveDataWorkspace : IDisposable
         }
     }
 
-    public IReadOnlyList<WaveCaptureManifest> ListSessions() =>
-        Directory.Exists(Path.Combine(RootDirectory, "sessions"))
-            ? Directory.EnumerateFiles(Path.Combine(RootDirectory, "sessions"), "session.json",
-                    SearchOption.AllDirectories)
-                .Select(path =>
+    public IReadOnlyList<WaveCaptureManifest> ListSessions()
+    {
+        var sessions = new List<WaveCaptureManifest>();
+        string directory = Path.Combine(RootDirectory, "sessions");
+        if (!Directory.Exists(directory))
+        {
+            return sessions;
+        }
+
+        foreach (string path in Directory.EnumerateFiles(directory, "session.json", SearchOption.AllDirectories))
+        {
+            try
+            {
+                string json = File.ReadAllText(path);
+                var manifest = JsonSerializer.Deserialize<WaveCaptureManifest>(json);
+                if (manifest is null)
                 {
-                    try
-                    {
-                        var manifest = JsonSerializer.Deserialize<WaveCaptureManifest>(File.ReadAllText(path));
-                        // 样本与会话文件始终在同一目录，搬移后继续使用本地样本文件。
-                        if (manifest is not null)
-                            manifest.CsvPath = Path.Combine(Path.GetDirectoryName(path)!, "samples.csv");
-                        return manifest;
-                    }
-                    catch { return null; }
-                })
-                .Where(x => x is not null).Cast<WaveCaptureManifest>()
-                .OrderByDescending(x => x.StartedAt).ToList()
-            : [];
+                    continue;
+                }
+
+                // 任务目录可能被整体移动，使用当前索引旁边的样本文件。
+                string session_directory = Path.GetDirectoryName(path)!;
+                manifest.CsvPath = Path.Combine(session_directory, "samples.csv");
+                sessions.Add(manifest);
+            }
+            catch (Exception ex)
+            {
+                // 单个索引损坏时仍列出其他任务，不改写原文件。
+                System.Diagnostics.Debug.WriteLine($"跳过无法读取的采集索引 {path}：{ex.Message}");
+            }
+        }
+
+        return sessions.OrderByDescending(session => session.StartedAt).ToList();
+    }
 
     public IReadOnlyList<WaveSample> ReadSamples(WaveCaptureManifest manifest, int? channel = null, int maxRows = 100000)
     {
@@ -252,8 +298,12 @@ public sealed class WaveDataWorkspace : IDisposable
         Directory.CreateDirectory(folder);
         var manifest = new WaveCaptureManifest
         {
-            SessionId = id, DeviceAddress = "旧文件导入", StartedAt = DateTimeOffset.Now,
-            Channels = channels, CsvPath = Path.Combine(folder, "samples.csv"), IsLegacyImport = true
+            SessionId = id,
+            DeviceAddress = "旧文件导入",
+            StartedAt = DateTimeOffset.Now,
+            Channels = channels,
+            CsvPath = Path.Combine(folder, "samples.csv"),
+            IsLegacyImport = true
         };
         manifest.SampleRateHz = (int)Math.Round(1.0 / interval);
         using (var writer = new StreamWriter(manifest.CsvPath, false, new UTF8Encoding(true)))
@@ -430,8 +480,11 @@ public sealed class WaveDataWorkspace : IDisposable
 
     private static WaveCalibrationProfile CloneProfile(WaveCalibrationProfile profile) => new()
     {
-        Channel = profile.Channel, ZeroRawCount = profile.ZeroRawCount,
-        Slope = profile.Slope, Intercept = profile.Intercept, Version = profile.Version,
+        Channel = profile.Channel,
+        ZeroRawCount = profile.ZeroRawCount,
+        Slope = profile.Slope,
+        Intercept = profile.Intercept,
+        Version = profile.Version,
         Points = [.. profile.Points]
     };
 
@@ -447,11 +500,23 @@ public sealed class WaveDataWorkspace : IDisposable
         var fields = line.Split(',');
         if (fields.Length < 5 || !int.TryParse(fields[1], out var channel))
             throw new InvalidDataException("采集文件包含无效的数据行。");
-        return new WaveSample(sessionId, channel,
-            DateTimeOffset.Parse(fields[0], CultureInfo.InvariantCulture),
-            int.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var raw) ? raw : null,
-            double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var calibrated)
-                ? calibrated : null, fields[4]);
+
+        // 实采未标定时水位为空，旧格式导入时可能没有原始计数。空值不能变成零。
+        DateTimeOffset timestamp = DateTimeOffset.Parse(fields[0], CultureInfo.InvariantCulture);
+        int? raw_count = null;
+        if (int.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int raw))
+        {
+            raw_count = raw;
+        }
+
+        double? calibrated_value = null;
+        if (double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double calibrated))
+        {
+            calibrated_value = calibrated;
+        }
+
+        string calibration_version = fields[4];
+        return new WaveSample(sessionId, channel, timestamp, raw_count, calibrated_value, calibration_version);
     }
 
     private static bool TryLegacyDouble(string value, out double parsed) =>

@@ -86,15 +86,15 @@ namespace Page_switching.panel
 
             try
             {
-                _lastSession = _workspace?.StartSession(
-                    _ipAddressInput.Text.Trim() + ":" + _portInput.Value,
-                    decimal.ToInt32(_sampleRateInput.Value), [1]);
-                await client.ConnectAsync(
-                    _ipAddressInput.Text.Trim(),
-                    decimal.ToInt32(_portInput.Value),
-                    decimal.ToInt32(_sampleRateInput.Value),
-                    [1],
-                    _lifetimeCancellation.Token);
+                string ip_address = _ipAddressInput.Text.Trim();
+                string device_address = ip_address + ":" + _portInput.Value;
+                int sample_rate_hz = decimal.ToInt32(_sampleRateInput.Value);
+                int[] channels = { 1 };
+
+                // 先创建本地记录，再启动设备，避免首帧到达时采集文件尚未就绪。
+                _lastSession = _workspace?.StartSession(device_address, sample_rate_hz, channels);
+                int port = decimal.ToInt32(_portInput.Value);
+                await client.ConnectAsync(ip_address, port, sample_rate_hz, channels, _lifetimeCancellation.Token);
 
                 if (!IsDisposed)
                 {
@@ -105,7 +105,8 @@ namespace Page_switching.panel
             }
             catch (OperationCanceledException) when (_disposed)
             {
-                // The page is closing while the socket connection is being established.
+                // 页面关闭时已取消连接并释放客户端，不再更新控件。
+                return;
             }
             catch (Exception ex)
             {
@@ -140,9 +141,9 @@ namespace Page_switching.panel
             {
                 LogDisplayHelper.ShowMsg("[浪高仪协议] " + message);
             }
-            catch
+            catch (Exception ex)
             {
-                // 日志失败不能中断 TCP 接收。
+                System.Diagnostics.Debug.WriteLine("显示浪高仪协议日志失败：" + ex.Message);
             }
         }
 
@@ -215,12 +216,20 @@ namespace Page_switching.panel
             }
         }
 
-        private void Client_SampleReceived(object? sender, WaveHeightSampleEventArgs e) =>
+        private void Client_SampleReceived(object? sender, WaveHeightSampleEventArgs e)
+        {
+            // TCP 接收线程只提交回调。等 UI 真正执行时，原连接可能已经断开或被替换。
             PostToUi(() =>
             {
-                if (ReferenceEquals(sender, _client) && !_autoStopping && _workspace?.ActiveSession is not null)
-                    DisplaySample(e);
+                bool is_current_client = ReferenceEquals(sender, _client);
+                if (!is_current_client || _autoStopping || _workspace?.ActiveSession is null)
+                {
+                    return;
+                }
+
+                RecordAndDisplaySample(e);
             });
+        }
 
         private void Client_ConnectionLost(object? sender, WaveHeightConnectionLostEventArgs e)
         {
@@ -240,7 +249,7 @@ namespace Page_switching.panel
             });
         }
 
-        private void DisplaySample(WaveHeightSampleEventArgs sample)
+        private void RecordAndDisplaySample(WaveHeightSampleEventArgs sample)
         {
             if (IsDisposed || _disposed)
             {
@@ -252,6 +261,8 @@ namespace Page_switching.panel
                 System.Diagnostics.Debug.WriteLine($"忽略未验证通道 CH{sample.Channel} 的数据。");
                 return;
             }
+
+            // 先写入采集任务，记录失败时停止接收，不递增页面计数。
             WaveSample recorded;
             try
             {
@@ -264,23 +275,40 @@ namespace Page_switching.panel
                 _ = DisconnectForStorageFailureAsync();
                 return;
             }
+
             _totalSamplesReceived++;
             _latestValueLabel.Text = sample.RawCount.ToString("N0", CultureInfo.CurrentCulture);
-            latestValueDetail.Text = recorded.CalibratedValue is { } level
-                ? $"标定水位 {level:0.####} mm"
-                : "未标定 · 16 位无符号计数";
             channel1Selector.Text = $"CH1\r\n{sample.RawCount:N0}";
             _sampleCountLabel.Text = _totalSamplesReceived.ToString("N0", CultureInfo.CurrentCulture);
 
-            _previewSamples.Add(recorded.CalibratedValue ?? sample.RawCount);
+            // 有标定结果时曲线显示毫米，否则显示原始计数。顶部数值始终保留原始读数。
+            double preview_value;
+            string preview_unit;
+            if (recorded.CalibratedValue.HasValue)
+            {
+                preview_value = recorded.CalibratedValue.Value;
+                preview_unit = "mm";
+                latestValueDetail.Text = $"标定水位 {preview_value:0.####} mm";
+            }
+            else
+            {
+                preview_value = sample.RawCount;
+                preview_unit = "count";
+                latestValueDetail.Text = "未标定 · 16 位无符号计数";
+            }
+
+            // 只移除预览中的旧点，采集文件保留完整记录。
+            _previewSamples.Add(preview_value);
             if (_previewSamples.Count > PreviewCapacity)
             {
                 _previewSamples.RemoveAt(0);
             }
 
-            var sampleRate = 1.0 / decimal.ToDouble(_sampleRateInput.Value);
-            _waveformPreview.UnitText = recorded.CalibratedValue.HasValue ? "mm" : "count";
-            _waveformPreview.SetSamples(_previewSamples, sampleRate);
+            // 横轴需要相邻采样点的时间间隔。例如 50 Hz 对应 0.02 秒。
+            double sample_rate_hz = decimal.ToDouble(_sampleRateInput.Value);
+            double sample_interval_seconds = 1.0 / sample_rate_hz;
+            _waveformPreview.UnitText = preview_unit;
+            _waveformPreview.SetSamples(_previewSamples, sample_interval_seconds);
             _chartStatusLabel.Text = $"累计收到 {_totalSamplesReceived:N0} 点 · 显示最近 {PreviewCapacity:N0} 点";
             if (!_autoStopping && _totalSamplesReceived >= _sampleLimitInput.Value)
             {
@@ -344,8 +372,15 @@ namespace Page_switching.panel
             var client = _client;
             if (client is not null)
             {
-                try { await client.DisconnectAsync(); }
-                catch { /* The storage error is already visible to the operator. */ }
+                try
+                {
+                    await client.DisconnectAsync();
+                }
+                catch (Exception ex)
+                {
+                    // 保留页面上的首次存储错误，另记断开失败原因。
+                    System.Diagnostics.Debug.WriteLine("采集文件写入失败后断开浪高仪异常：" + ex);
+                }
             }
             CompleteSession();
             if (!IsDisposed) UpdateConnectionControls();
@@ -371,7 +406,13 @@ namespace Page_switching.panel
 
         private async Task SynchronizeSessionAsync()
         {
-            try { if (_workspace is not null) await _workspace.SynchronizeSessionsAsync(_lifetimeCancellation.Token); }
+            try
+            {
+                if (_workspace is not null)
+                {
+                    await _workspace.SynchronizeSessionsAsync(_lifetimeCancellation.Token);
+                }
+            }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine("采集记录待同步：" + ex.Message);
@@ -396,23 +437,25 @@ namespace Page_switching.panel
                     action();
                 }
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
-                // The form handle may be closing while the socket worker posts an update.
+                // 接收线程提交回调时，页面句柄可能已关闭。
+                System.Diagnostics.Debug.WriteLine("浪高仪页面更新失败：" + ex.Message);
             }
         }
 
         private void UpdateConnectionControls()
         {
-            var connected = _client?.IsConnected == true;
-            _connectButton.Enabled = !_connecting && !connected;
+            bool connected = _client?.IsConnected == true;
+            bool can_edit_settings = !_connecting && !connected;
+            _connectButton.Enabled = can_edit_settings;
             _disconnectButton.Enabled = connected && !_connecting;
-            _ipAddressInput.Enabled = !_connecting && !connected;
-            _portInput.Enabled = !_connecting && !connected;
-            _sampleRateInput.Enabled = !_connecting && !connected;
-            _sampleLimitInput.Enabled = !_connecting && !connected;
-            _saveSettingsButton.Enabled = !_connecting && !connected;
-            channel1Selector.Enabled = !_connecting && !connected;
+            _ipAddressInput.Enabled = can_edit_settings;
+            _portInput.Enabled = can_edit_settings;
+            _sampleRateInput.Enabled = can_edit_settings;
+            _sampleLimitInput.Enabled = can_edit_settings;
+            _saveSettingsButton.Enabled = can_edit_settings;
+            channel1Selector.Enabled = can_edit_settings;
         }
 
         private static void SetNumericValue(AntdUI.InputNumber input, int value)

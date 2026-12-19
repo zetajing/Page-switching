@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -16,11 +17,19 @@ public sealed class WaveHeightConnectionLostEventArgs(Exception? error) : EventA
     public Exception? Error { get; } = error;
 }
 
-/// <summary>Receives the legacy wave height meter's TCP binary frames.</summary>
+/// <summary>接收浪高仪 TCP 字节流，按协议拆帧后发布原始采样点。</summary>
 public sealed class WaveHeightMeterClient : IDisposable
 {
+    private const int CONNECT_AND_START_TIMEOUT_SECONDS = 5;
+    private const int STOP_TIMEOUT_MS = 500;
+    private const int DISPOSE_SEND_TIMEOUT_MS = 250;
+    private const int RECEIVE_BUFFER_BYTES = 4096;
+    private const int MAX_PROTOCOL_DIAGNOSTICS = 20;
+    private const string STOP_COMMAND = "{\"cmd\":\"stop\"}";
+
     private readonly IWaveHeightProtocol _protocol;
     private readonly object _sync = new();
+    // 连接和主动断开串行执行，_sync 只保护当前连接及接收任务的交接。
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private Socket? _socket;
     private Task? _receiveTask;
@@ -39,6 +48,7 @@ public sealed class WaveHeightMeterClient : IDisposable
         _protocol = protocol ?? new LegacyChannelOneProtocol();
     }
 
+    /// <summary>校验采集参数，关闭旧连接，依次发送启动命令后开始接收。</summary>
     public async Task ConnectAsync(
         string ipAddress,
         int port,
@@ -71,13 +81,15 @@ public sealed class WaveHeightMeterClient : IDisposable
             };
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            timeout.CancelAfter(TimeSpan.FromSeconds(CONNECT_AND_START_TIMEOUT_SECONDS));
 
             try
             {
                 await socket.ConnectAsync(new IPEndPoint(address, port), timeout.Token).ConfigureAwait(false);
-                foreach (var command in startCommands)
+                foreach (byte[] command in startCommands)
+                {
                     await SendAllAsync(socket, command, timeout.Token).ConfigureAwait(false);
+                }
 
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
                 lock (_sync)
@@ -100,7 +112,7 @@ public sealed class WaveHeightMeterClient : IDisposable
         }
     }
 
-    /// <summary>Sends the legacy stop command, then closes the TCP connection.</summary>
+    /// <summary>尝试发送停止命令，关闭连接并等待接收任务退出。</summary>
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -135,12 +147,17 @@ public sealed class WaveHeightMeterClient : IDisposable
         try
         {
             using var stopTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            stopTimeout.CancelAfter(TimeSpan.FromMilliseconds(500));
-            await SendAllAsync(socket, Encoding.ASCII.GetBytes("{\"cmd\":\"stop\"}"), stopTimeout.Token).ConfigureAwait(false);
+            stopTimeout.CancelAfter(TimeSpan.FromMilliseconds(STOP_TIMEOUT_MS));
+            await SendAllAsync(socket, Encoding.ASCII.GetBytes(STOP_COMMAND), stopTimeout.Token).ConfigureAwait(false);
         }
-        catch
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Always close the socket, even when the device no longer accepts commands.
+            Debug.WriteLine("浪高仪停止发送已取消，继续关闭本地连接。");
+        }
+        catch (Exception ex)
+        {
+            // 停止命令可能已经送达，保留错误信息，不重复发送。
+            Debug.WriteLine("浪高仪停止命令发送未确认：" + ex);
         }
 
         CloseSocket(socket);
@@ -150,9 +167,9 @@ public sealed class WaveHeightMeterClient : IDisposable
             {
                 await receiveTask.ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
-                // The receive loop reports transport errors through ConnectionLost.
+                Debug.WriteLine("等待浪高仪接收任务退出失败：" + ex);
             }
         }
     }
@@ -160,8 +177,9 @@ public sealed class WaveHeightMeterClient : IDisposable
     private async Task ReceiveLoopAsync(Socket socket)
     {
         Exception? failure = null;
-        var receiveBuffer = new byte[4096];
-        var pending = new List<byte>(4096);
+        // receiveBuffer 只存本次收到的字节。pending 跨多次接收保留尚未拼完整的帧。
+        var receiveBuffer = new byte[RECEIVE_BUFFER_BYTES];
+        var pending = new List<byte>(RECEIVE_BUFFER_BYTES);
 
         try
         {
@@ -194,6 +212,7 @@ public sealed class WaveHeightMeterClient : IDisposable
             var notify = false;
             lock (_sync)
             {
+                // 主动断开已清空 _socket，旧任务退出也不能把新连接标为断线。
                 if (ReferenceEquals(_socket, socket))
                 {
                     _socket = null;
@@ -219,12 +238,13 @@ public sealed class WaveHeightMeterClient : IDisposable
             var headerIndex = FindHeader(pending, frameHeader);
             if (headerIndex < 0)
             {
-                // Keep a possible partial header at the end of the current TCP chunk.
-                if (pending.Count > frameHeader.Length - 1)
+                // 帧头可能横跨两次接收。例如 4 字节帧头最多需要保留末尾 3 字节。
+                int bytes_to_keep = frameHeader.Length - 1;
+                int discarded = pending.Count - bytes_to_keep;
+                if (discarded > 0)
                 {
-                    var discarded = pending.Count - (frameHeader.Length - 1);
                     pending.RemoveRange(0, discarded);
-                    if (discarded > 0) RaiseDiagnostic($"忽略 {discarded} 个未识别字节。");
+                    RaiseDiagnostic($"忽略 {discarded} 个未识别字节。");
                 }
 
                 return;
@@ -236,6 +256,7 @@ public sealed class WaveHeightMeterClient : IDisposable
                 RaiseDiagnostic($"跳过 {headerIndex} 个帧前字节。");
             }
 
+            // 已找到帧头但数据不足时整段保留，等下一次接收补齐。
             if (pending.Count < _protocol.FrameLength)
             {
                 return;
@@ -243,11 +264,16 @@ public sealed class WaveHeightMeterClient : IDisposable
 
             var frame = pending.GetRange(0, _protocol.FrameLength).ToArray();
             pending.RemoveRange(0, _protocol.FrameLength);
-            if (_protocol.TryDecodeFrame(frame, out var channel, out var rawCount) &&
-                _protocol.SupportedChannels.Contains(channel))
-                RaiseSampleReceived(new WaveHeightSampleEventArgs(DateTimeOffset.Now, channel, rawCount));
-            else
+            bool is_decoded = _protocol.TryDecodeFrame(frame, out int channel, out int raw_count);
+            if (!is_decoded || !_protocol.SupportedChannels.Contains(channel))
+            {
                 RaiseDiagnostic("忽略通道未知或格式错误的设备帧。");
+                continue;
+            }
+
+            // 一次接收可能包含多帧，发布当前采样点后继续检查剩余字节。
+            var sample = new WaveHeightSampleEventArgs(DateTimeOffset.Now, channel, raw_count);
+            RaiseSampleReceived(sample);
         }
     }
 
@@ -276,6 +302,7 @@ public sealed class WaveHeightMeterClient : IDisposable
 
     private static async Task SendAllAsync(Socket socket, byte[] payload, CancellationToken cancellationToken)
     {
+        // SendAsync 可能只发送部分字节，下一次只发送剩余部分。
         var offset = 0;
         while (offset < payload.Length)
         {
@@ -295,9 +322,20 @@ public sealed class WaveHeightMeterClient : IDisposable
 
     private void RaiseDiagnostic(string message)
     {
-        if (Interlocked.Increment(ref _diagnosticCount) > 20) return;
-        try { ProtocolDiagnostic?.Invoke(this, message); }
-        catch { /* Diagnostic observers must not stop acquisition. */ }
+        // 沿用每个客户端最多报告 20 次协议异常的限制。
+        if (Interlocked.Increment(ref _diagnosticCount) > MAX_PROTOCOL_DIAGNOSTICS)
+        {
+            return;
+        }
+
+        try
+        {
+            ProtocolDiagnostic?.Invoke(this, message);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("浪高仪协议诊断回调失败：" + ex);
+        }
     }
 
     private static void CloseSocket(Socket socket)
@@ -306,9 +344,9 @@ public sealed class WaveHeightMeterClient : IDisposable
         {
             socket.Shutdown(SocketShutdown.Both);
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore already closed or disconnected sockets.
+            Debug.WriteLine("浪高仪连接已关闭或无法关闭收发：" + ex);
         }
 
         socket.Dispose();
@@ -333,9 +371,9 @@ public sealed class WaveHeightMeterClient : IDisposable
             {
                 handler(this, args);
             }
-            catch
+            catch (Exception ex)
             {
-                // A subscriber must not terminate the socket receive loop.
+                Debug.WriteLine("浪高仪事件处理失败，继续通知其他订阅者：" + ex);
             }
         }
     }
@@ -363,13 +401,13 @@ public sealed class WaveHeightMeterClient : IDisposable
 
         try
         {
-            socket.SendTimeout = 250;
-            var stopCommand = Encoding.ASCII.GetBytes("{\"cmd\":\"stop\"}");
+            socket.SendTimeout = DISPOSE_SEND_TIMEOUT_MS;
+            var stopCommand = Encoding.ASCII.GetBytes(STOP_COMMAND);
             socket.Send(stopCommand, SocketFlags.None);
         }
-        catch
+        catch (Exception ex)
         {
-            // Shutdown must not block closing the application.
+            Debug.WriteLine("释放浪高仪时停止命令发送未确认：" + ex);
         }
 
         CloseSocket(socket);
