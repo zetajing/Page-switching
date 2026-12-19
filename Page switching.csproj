@@ -197,7 +197,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InduLinkLibrary Include="InduLink.Abstractions;InduLink.Runtime;InduLink.Protocols.Ads;InduLink.Protocols.Ads.Router;InduLink.Storage" />
+    <InduLinkLibrary Include="InduLink.Abstractions;InduLink.Core;InduLink.Protocols.Ads;InduLink.Protocols.Ads.Router;InduLink.Storage" />
     <Reference Include="@(InduLinkLibrary)">
       <HintPath>$(InduLinkLibraryDirectory)\%(Identity).dll</HintPath>
       <Private>true</Private>
