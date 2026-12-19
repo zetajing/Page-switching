@@ -12,27 +12,50 @@ internal enum ControlStation
 internal static class ControlStationIdentity
 {
     internal const string SettingKey = "ControlStationIdentity";
-    internal static ControlStation Current => Parse(AppSettings.Read(SettingKey));
 
-    // 未配置或未知值不推定为任何控制端，必须由操作人员明确选择。
-    internal static ControlStation Parse(string? value) => value?.Trim() switch
+    // 读写使用相同的配置字符串，避免以后重命名枚举时意外改变已有配置。
+    private const string WAVE_CONTROL_ROOM = "WaveControlRoom";
+    private const string TOWING_LOCAL = "TowingLocal";
+    private const string REMOTE_CONTROL_ROOM = "RemoteControlRoom";
+
+    internal static ControlStation Current
     {
-        "WaveControlRoom" => ControlStation.WaveControlRoom,
-        "TowingLocal" => ControlStation.TowingLocal,
-        "RemoteControlRoom" => ControlStation.RemoteControlRoom,
-        _ => ControlStation.Unconfigured
-    };
+        get
+        {
+            string? configured_station = AppSettings.Read(SettingKey);
+            return Parse(configured_station);
+        }
+    }
 
+    // 只去除首尾空白。大小写不匹配、空值和未知值均保持未配置。
+    internal static ControlStation Parse(string? value)
+    {
+        string? station_name = value?.Trim();
+        switch (station_name)
+        {
+            case WAVE_CONTROL_ROOM:
+                return ControlStation.WaveControlRoom;
+            case TOWING_LOCAL:
+                return ControlStation.TowingLocal;
+            case REMOTE_CONTROL_ROOM:
+                return ControlStation.RemoteControlRoom;
+            default:
+                return ControlStation.Unconfigured;
+        }
+    }
+
+    // 未配置时保存空字符串。非法枚举值仍抛出异常，避免覆盖原有站点配置。
     internal static string ToSettingValue(ControlStation station) => station switch
     {
         ControlStation.Unconfigured => "",
-        ControlStation.WaveControlRoom => "WaveControlRoom",
-        ControlStation.TowingLocal => "TowingLocal",
-        ControlStation.RemoteControlRoom => "RemoteControlRoom",
+        ControlStation.WaveControlRoom => WAVE_CONTROL_ROOM,
+        ControlStation.TowingLocal => TOWING_LOCAL,
+        ControlStation.RemoteControlRoom => REMOTE_CONTROL_ROOM,
         _ => throw new ArgumentOutOfRangeException(nameof(station))
     };
 
-    // 与新 PLC GVL_control.aStation[1..3] 的独立站点邮箱一致。
+    // 站号对应 PLC 的 GVL_control.aStation[1..3]，0 表示未配置。
+    // 站号用于选择本站命令地址，是否已获授权仍需检查 PLC 反馈。
     internal static ushort GetPlcCode(ControlStation station) => station switch
     {
         ControlStation.WaveControlRoom => 1,
