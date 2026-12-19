@@ -6,6 +6,7 @@ namespace Page_switching;
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 internal struct PlcManualAxisDiagnostics
 {
+    // 单轴共 4 字节：两个 BOOL 各占 1 字节，点动原因码 UINT 占 2 字节。
     [MarshalAs(UnmanagedType.I1)] public bool Moving;
     [MarshalAs(UnmanagedType.I1)] public bool FeedbackValid;
     public ushort JogBlockReason;
@@ -13,11 +14,24 @@ internal struct PlcManualAxisDiagnostics
     internal readonly AxisSnapshot Apply(AxisSnapshot axis)
     {
         if (FeedbackValid)
+        {
+            // 基础帧已提供位置、速度等信息，这里只补充 NC 运动状态。
             axis.IsMoving = Moving;
+        }
         else
+        {
+            // 保留轴号，丢弃无效的实际反馈。界面仍需显示 PLC 给出的点动原因。
             axis = new AxisSnapshot(axis.AxisNumber) { StatusText = "NC 反馈无效" };
+        }
 
-        axis.JogBlockReason = JogBlockReason switch
+        axis.JogBlockReason = GetJogBlockReasonText();
+        return axis;
+    }
+
+    // 仅翻译 PLC 上报的原因码。0 表示没有原因提示，不能据此判定允许点动。
+    private readonly string? GetJogBlockReasonText()
+    {
+        return JogBlockReason switch
         {
             0 => null,
             1 => "NC 反馈无效",
@@ -37,7 +51,6 @@ internal struct PlcManualAxisDiagnostics
             15 => "请求方向已到位置边界",
             _ => $"PLC 点动原因码 {JogBlockReason}"
         };
-        return axis;
     }
 }
 
@@ -49,6 +62,7 @@ internal struct PlcManualDiagnostics
     internal const ushort LayoutVersion = 1;
     internal const ushort ByteSize = 24;
 
+    // 字节 0～7 为帧头，8～23 为四根轴的诊断。读取方确认版本、长度及心跳后才合并。
     public ushort Version;
     public ushort Size;
     public uint Heartbeat;
@@ -59,6 +73,7 @@ internal struct PlcManualDiagnostics
 
     internal readonly void Apply(AxisSnapshot[] axes)
     {
+        // PLC 轴号从 1 开始，数组下标从 0 开始。反馈无效时 Apply 会返回新的占位对象。
         axes[0] = Axis1.Apply(axes[0]);
         axes[1] = Axis2.Apply(axes[1]);
         axes[2] = Axis3.Apply(axes[2]);
