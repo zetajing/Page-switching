@@ -4,16 +4,20 @@ using InduLink.Protocols.Ads;
 namespace Page_switching;
 
 internal sealed record AxisMonitoringReading(PlcMachineMonitor Frame, bool FeedbackInvalid);
+
 internal interface IAxisMonitoringSource : IDisposable
 {
     Task<AxisMonitoringReading> ReadAsync(CancellationToken token);
 }
+
+// 单调时钟安排采样节拍，UTC 时间用于报告和 CSV。
 internal interface IAxisMonitoringClock
 {
     long Milliseconds { get; }
     DateTimeOffset UtcNow { get; }
     Task DelayAsync(int milliseconds, CancellationToken token);
 }
+
 internal sealed class AxisMonitoringClock : IAxisMonitoringClock
 {
     public long Milliseconds => Environment.TickCount64;
@@ -24,42 +28,69 @@ internal sealed class AxisMonitoringClock : IAxisMonitoringClock
 // 只有读取接口；独立客户端不持有运动命令锁，也不申请控制权或写心跳。
 internal sealed class AdsAxisMonitoringSource(AxisServiceOptions options) : IAxisMonitoringSource
 {
+    private const int CONNECT_TIMEOUT_MS = 1000;
+    private const int READ_TIMEOUT_MS = 500;
+    private const string FEEDBACK_INVALID_SYMBOL = "GVL_control.xFeedbackInvalid";
+
     private AdsClient? _client;
+
     public async Task<AxisMonitoringReading> ReadAsync(CancellationToken token)
     {
         try
         {
             _client ??= new AdsClient(new AdsClientOptions
             {
-                DeviceId = "axis-runtime-monitor", AmsNetId = options.AmsNetId, Port = options.AdsPort,
-                ConnectTimeoutMilliseconds = 1000, OperationTimeoutMilliseconds = 500,
+                DeviceId = "axis-runtime-monitor",
+                AmsNetId = options.AmsNetId,
+                Port = options.AdsPort,
+                ConnectTimeoutMilliseconds = CONNECT_TIMEOUT_MS,
+                OperationTimeoutMilliseconds = READ_TIMEOUT_MS,
                 ValidateTargetStateOnConnect = true
             });
+
             if (!_client.IsConnected)
             {
                 using var connect = CancellationTokenSource.CreateLinkedTokenSource(token);
-                connect.CancelAfter(1000);
+                connect.CancelAfter(CONNECT_TIMEOUT_MS);
                 await _client.ConnectAsync(connect.Token).ConfigureAwait(false);
             }
+
+            // 基础帧和 NC 反馈标志分两次读取，共用一次读取超时。两次读取可能跨 PLC 扫描周期。
             using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
-            read.CancelAfter(500);
-            var frame = await _client.ReadAnyAsync<PlcMachineMonitor>(options.SnapshotSymbol, cancellationToken: read.Token).ConfigureAwait(false);
+            read.CancelAfter(READ_TIMEOUT_MS);
+            var frame = await _client.ReadAnyAsync<PlcMachineMonitor>(
+                options.SnapshotSymbol, cancellationToken: read.Token).ConfigureAwait(false);
             frame.ValidateLayout();
-            // 两次 ADS 请求不是原子快照；记录的是上位机读取完成时刻，不伪称 PLC 采样时刻。
-            var quality = await _client.ReadManyAsync(new[]
-            {
-                new ReadRequest(_client.DeviceId, "GVL_control.xFeedbackInvalid", DataType.Bool)
-            }, read.Token).ConfigureAwait(false);
+
+            var request = new ReadRequest(_client.DeviceId, FEEDBACK_INVALID_SYMBOL, DataType.Bool);
+            var result = await _client.ReadManyAsync(new[] { request }, read.Token).ConfigureAwait(false);
             read.Token.ThrowIfCancellationRequested();
-            if (quality.Values.Count != 1 || quality.Values[0].Quality != QualityStatus.Good || quality.Values[0].Value is not bool invalid)
-                throw new InvalidDataException("GVL_control.xFeedbackInvalid 反馈无效。");
-            return new(frame, invalid);
+
+            // 读取失败与 PLC 明确返回 TRUE 要分别统计，不能把缺失的标志当作 FALSE。
+            if (result.Values.Count != 1)
+            {
+                throw new InvalidDataException($"{FEEDBACK_INVALID_SYMBOL} 反馈无效。");
+            }
+
+            var feedback = result.Values[0];
+            if (feedback.Quality != QualityStatus.Good || feedback.Value is not bool is_feedback_invalid)
+            {
+                throw new InvalidDataException($"{FEEDBACK_INVALID_SYMBOL} 反馈无效。");
+            }
+
+            return new AxisMonitoringReading(frame, is_feedback_invalid);
         }
         catch
         {
-            _client?.Dispose(); _client = null;
+            // 本次失败后丢弃旧连接，下一次尝试的时间由采样循环控制。
+            Dispose();
             throw;
         }
     }
-    public void Dispose() { _client?.Dispose(); _client = null; }
+
+    public void Dispose()
+    {
+        _client?.Dispose();
+        _client = null;
+    }
 }

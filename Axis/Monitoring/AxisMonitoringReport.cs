@@ -5,7 +5,16 @@ namespace Page_switching;
 
 internal sealed record AxisMonitoringCount(long Valid = 0, long Exceeded = 0)
 {
-    public double? Percent => Valid == 0 ? null : Exceeded * 100.0 / Valid;
+    // 分母是有效采样点数。没有有效样本时不能显示为 0% 超限。
+    public double? Percent
+    {
+        get
+        {
+            if (Valid == 0) return null;
+            return Exceeded * 100.0 / Valid;
+        }
+    }
+
     internal string Text => Percent is { } value
         ? $"{value.ToString("0.######", CultureInfo.InvariantCulture)}%（{Exceeded}/{Valid}）" : "未取得有效样本（0/0）";
 }
@@ -51,16 +60,23 @@ internal sealed record AxisMonitoringReport(
 // 计数器只在服务锁内使用；Snapshot 返回独立结果，页面不能改写后台计数。
 internal sealed class AxisMonitoringCounter
 {
+    // 数组第一维是轴下标，第二维区分位置、速度和两者合计。
+    private const int POSITION = 0;
+    private const int SPEED = 1;
+    private const int EITHER = 2;
+    private const int FIRST_SAMPLE_POINT_LIMIT = 50;
+
     private readonly Guid _id = Guid.NewGuid();
     private readonly uint _sequence;
     private readonly ushort _station;
     private readonly DateTimeOffset _started;
     private readonly AxisMonitoringProfile? _profile;
-    private readonly long[,] _valid = new long[4, 3];
-    private readonly long[,] _exceeded = new long[4, 3];
-    private readonly bool?[,] _lastExceeded = new bool?[4, 2];
+    private readonly long[,] _valid = new long[AxisMonitoringProfile.AXIS_COUNT, 3];
+    private readonly long[,] _exceeded = new long[AxisMonitoringProfile.AXIS_COUNT, 3];
+    private readonly bool?[,] _lastExceeded = new bool?[AxisMonitoringProfile.AXIS_COUNT, 2];
     private uint _lastHeartbeat;
-    private bool _accepted, _seenRunning;
+    private bool _accepted;     // 已看到本次轨迹序号，后续换号即结束本次统计。
+    private bool _seenRunning;  // 区分尚未开始与已经离开执行阶段。
     private long _globalValid, _globalExceeded;
     private long _failures, _duplicates, _ncInvalid, _invalidValues, _skipped;
     private double _maxRead;
@@ -145,33 +161,13 @@ internal sealed class AxisMonitoringCounter
         {
             if (_seenRunning)
             {
-                // 结束原因沿用原优先级：故障、请求原因、完成、停止、其他退出。
-                string endReason;
-                if (frame.Error)
-                {
-                    endReason = $"故障退出（{frame.TrajectoryErrorId}）";
-                }
-                else if (requestedReason is not null)
-                {
-                    endReason = requestedReason;
-                }
-                else if (frame.Done)
-                {
-                    endReason = "轨迹正常完成";
-                }
-                else if (frame.Stopped)
-                {
-                    endReason = "PLC已停止轨迹";
-                }
-                else
-                {
-                    endReason = $"离开轨迹执行阶段（PLC状态{frame.TrajectoryState}）";
-                }
-                Finish(at, endReason, false);
+                string end_reason = GetEndReason(frame, requestedReason);
+                Finish(at, end_reason, false);
             }
             return "非执行阶段，未计数";
         }
-        if (!_seenRunning && frame.CurrentPoint > 50)
+        // 首次观察到 Running 时若已超过第 50 点，保留后续采样，但标明可能缺少开头。
+        if (!_seenRunning && frame.CurrentPoint > FIRST_SAMPLE_POINT_LIMIT)
         {
             _incomplete = true;
         }
@@ -183,65 +179,82 @@ internal sealed class AxisMonitoringCounter
             _incomplete = true;
             return "NC反馈无效，未计数";
         }
-        var axes = new[] { frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4 };
-        bool complete = true;
-        bool any = false;
-        bool hasValid = false;
-        for (int i = 0; i < 4; i++)
-        {
-            var threshold = _profile!.Axes[i];
-            bool positionValid = double.IsFinite(axes[i].ActualPosition);
-            bool speedValid = double.IsFinite(axes[i].Speed);
-            bool positionExceeded = positionValid && (axes[i].ActualPosition < threshold.MinPosition || axes[i].ActualPosition > threshold.MaxPosition);
-            bool speedExceeded = speedValid && Math.Abs(axes[i].Speed) > threshold.MaxSpeed;
-            Update(i, 0, positionValid, positionExceeded, transitions);
-            Update(i, 1, speedValid, speedExceeded, transitions);
-            if (positionValid && speedValid)
-            {
-                _valid[i, 2]++;
-                if (positionExceeded || speedExceeded)
-                {
-                    _exceeded[i, 2]++;
-                }
-            }
-            // 这三个标记汇总四轴结果，后面的轴不能清除前面已经记录的情况。
-            if (!positionValid || !speedValid)
-            {
-                complete = false;
-            }
-            if (positionExceeded || speedExceeded)
-            {
-                any = true;
-            }
-            if (positionValid || speedValid)
-            {
-                hasValid = true;
-            }
-        }
-        if (complete)
-        {
-            _globalValid++;
-            if (any)
-            {
-                _globalExceeded++;
-            }
-        }
-        if (hasValid)
-        {
-            if (_first is null)
-            {
-                _first = at;
-            }
-            _last = at;
-        }
-        if (complete)
-        {
-            return "有效完整样本";
-        }
-        return "部分数值无效";
+        return CountRunningSample(frame, at, transitions);
     }
 
-    private void Update(int axis, int metric, bool valid, bool exceeded, List<string> transitions)
+    // 保持结束原因的优先级，停车请求不能掩盖 PLC 返回的故障。
+    private static string GetEndReason(PlcMachineMonitor frame, string? requested_reason)
+    {
+        if (frame.Error) return $"故障退出（{frame.TrajectoryErrorId}）";
+        if (requested_reason is not null) return requested_reason;
+        if (frame.Done) return "轨迹正常完成";
+        if (frame.Stopped) return "PLC已停止轨迹";
+        return $"离开轨迹执行阶段（PLC状态{frame.TrajectoryState}）";
+    }
+
+    private string CountRunningSample(PlcMachineMonitor frame, DateTimeOffset at, List<string> transitions)
+    {
+        var axes = new[] { frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4 };
+        bool is_complete = true;
+        bool has_exceeded = false;
+        bool has_valid_value = false;
+
+        for (int i = 0; i < axes.Length; i++)
+        {
+            var threshold = _profile!.Axes[i];
+            double position = axes[i].ActualPosition;
+            double speed = axes[i].Speed;
+            bool is_position_valid = double.IsFinite(position);
+            bool is_speed_valid = double.IsFinite(speed);
+
+            // 位置按上下限检查，速度按绝对值检查。恰好等于边界不计超限。
+            bool is_position_exceeded = is_position_valid
+                && (position < threshold.MinPosition || position > threshold.MaxPosition);
+            bool is_speed_exceeded = is_speed_valid && Math.Abs(speed) > threshold.MaxSpeed;
+            CountMetric(i, POSITION, is_position_valid, is_position_exceeded, transitions);
+            CountMetric(i, SPEED, is_speed_valid, is_speed_exceeded, transitions);
+
+            if (is_position_valid || is_speed_valid)
+            {
+                has_valid_value = true;
+            }
+
+            // 任一项无效时，上面有效的单项仍计数，但本轴合计和四轴整体都不计这一帧。
+            if (!is_position_valid || !is_speed_valid)
+            {
+                is_complete = false;
+                continue;
+            }
+
+            _valid[i, EITHER]++;
+            if (is_position_exceeded || is_speed_exceeded)
+            {
+                _exceeded[i, EITHER]++;
+                has_exceeded = true;
+            }
+        }
+
+        // 首末时间沿用单项有效口径；整体比例的分母则要求四轴八个数全部有效。
+        if (has_valid_value)
+        {
+            _first ??= at;
+            _last = at;
+        }
+        if (!is_complete)
+        {
+            return "部分数值无效";
+        }
+
+        _globalValid++;
+        if (has_exceeded)
+        {
+            // 多根轴同时超限也只算一个采样时刻。
+            _globalExceeded++;
+        }
+        return "有效完整样本";
+    }
+
+    private void CountMetric(int axis, int metric, bool valid, bool exceeded, List<string> transitions)
     {
         if (!valid)
         {
@@ -255,11 +268,7 @@ internal sealed class AxisMonitoringCounter
             _exceeded[axis, metric]++;
         }
 
-        string metricName = "速度";
-        if (metric == 0)
-        {
-            metricName = "位置";
-        }
+        string metricName = metric == POSITION ? "位置" : "速度";
         // 只在进入超限或恢复时记录，持续超限不会每100 ms重复刷日志。
         if (exceeded && _lastExceeded[axis, metric] != true)
         {
@@ -289,11 +298,36 @@ internal sealed class AxisMonitoringCounter
 
     internal AxisMonitoringReport Snapshot()
     {
-        var axes = new AxisMonitoringAxisReport[4];
-        for (int i = 0; i < 4; i++) axes[i] = new(i + 1,
-            new(_valid[i, 0], _exceeded[i, 0]), new(_valid[i, 1], _exceeded[i, 1]), new(_valid[i, 2], _exceeded[i, 2]));
-        return new(_id, _sequence, _station, _status, _endReason, _started, _ended, _first, _last, _profile?.Copy(), axes,
-            new(_globalValid, _globalExceeded), _failures, _duplicates, _ncInvalid, _invalidValues, _skipped,
-            _maxRead, _incomplete, string.IsNullOrEmpty(_error) ? null : _error, DirectoryPath);
+        var axes = new AxisMonitoringAxisReport[AxisMonitoringProfile.AXIS_COUNT];
+        for (int i = 0; i < axes.Length; i++)
+        {
+            var position = new AxisMonitoringCount(_valid[i, POSITION], _exceeded[i, POSITION]);
+            var speed = new AxisMonitoringCount(_valid[i, SPEED], _exceeded[i, SPEED]);
+            var either = new AxisMonitoringCount(_valid[i, EITHER], _exceeded[i, EITHER]);
+            axes[i] = new AxisMonitoringAxisReport(i + 1, position, speed, either);
+        }
+
+        return new AxisMonitoringReport(
+            RunId: _id,
+            Sequence: _sequence,
+            Station: _station,
+            Status: _status,
+            EndReason: _endReason,
+            StartedAt: _started,
+            EndedAt: _ended,
+            FirstSampleAt: _first,
+            LastSampleAt: _last,
+            Thresholds: _profile?.Copy(),
+            Axes: axes,
+            Any: new AxisMonitoringCount(_globalValid, _globalExceeded),
+            ReadFailures: _failures,
+            DuplicateFrames: _duplicates,
+            NcInvalidFrames: _ncInvalid,
+            InvalidValues: _invalidValues,
+            SkippedSlots: _skipped,
+            MaxReadMilliseconds: _maxRead,
+            Incomplete: _incomplete,
+            Error: string.IsNullOrEmpty(_error) ? null : _error,
+            DirectoryPath: DirectoryPath);
     }
 }
