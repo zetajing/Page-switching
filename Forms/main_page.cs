@@ -232,8 +232,15 @@ namespace Page_switching
             var cancellationToken = _lifetimeCancellation.Token;
             // 启动任务不依赖 UI 消息循环，直接 Dispose 时也能等待清理完成。
             _startupTask = Task.Run(() => StartServicesAsync(cancellationToken), cancellationToken);
-            try { await _startupTask; }
-            catch (OperationCanceledException) when (_closing) { }
+            try
+            {
+                await _startupTask;
+            }
+            catch (OperationCanceledException) when (_closing)
+            {
+                // 连接尚未完成就关闭了窗口，无需更新顶部状态。
+                return;
+            }
             if (!_closing && !IsDisposed) UpdateHeaderStatus();
         }
 
@@ -290,7 +297,16 @@ namespace Page_switching
         // 定时器直接等待 ADS 读取，再在当前 UI 线程更新页面，便于逐行调试。
         private async Task RefreshMonitorAsync()
         {
-            if (!_monitorReady || _closing || IsDisposed || !_monitorRefreshTask.IsCompleted) return;
+            if (!_monitorReady || _closing || IsDisposed)
+            {
+                return;
+            }
+
+            // 定时刷新和切页刷新共用一个任务，上一轮未完成时跳过本次请求。
+            if (!_monitorRefreshTask.IsCompleted)
+            {
+                return;
+            }
             var cancellationToken = _lifetimeCancellation.Token;
             try
             {
@@ -304,7 +320,11 @@ namespace Page_switching
                 _lastMonitorError = null;
                 PublishMonitorSnapshot();    // 仍在 UI 线程，安全
             }
-            catch (OperationCanceledException) when (_closing || cancellationToken.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (_closing || cancellationToken.IsCancellationRequested)
+            {
+                // 窗口退出时取消的刷新无需提示通信故障。
+                return;
+            }
             catch (Exception ex)
             {
                 Debug.WriteLine("监控刷新失败：" + ex);
@@ -325,17 +345,32 @@ namespace Page_switching
                     if (!_closing && !IsDisposed && !Disposing) action();
                 }));
             }
-            catch (InvalidOperationException) { }
+            catch (InvalidOperationException ex)
+            {
+                // 检查句柄后，窗口仍可能在 BeginInvoke 前关闭。
+                Debug.WriteLine("未能将回调提交到主窗体：" + ex);
+            }
         }
 
         // 先异步退出监控与启动任务，再允许关闭，Router 始终最后释放。
         protected override async void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
-            if (e.Cancel || _closeAfterCleanup || !_recordOperations) return;
+            if (e.Cancel || _closeAfterCleanup || !_recordOperations)
+            {
+                return;
+            }
+
+            // 第一次关闭先取消窗口退出，保留消息循环以完成点动清理。
             e.Cancel = true;
-            if (_shutdownTask is not null) return;
+            if (_shutdownTask is not null)
+            {
+                return;
+            }
+
             await BeginShutdown();
+
+            // 再次进入 OnFormClosing 时，允许窗口真正关闭。
             _closeAfterCleanup = true;
             if (!IsDisposed) Close();
         }
@@ -371,18 +406,47 @@ namespace Page_switching
             }
             try
             {
-                try { await _axisService.ShutdownWaveAsync().ConfigureAwait(false); }
-                // 停车异常也要结束独立采样；统计清理有界，不改变停车结果。
-                finally { await _axisService.ShutdownRuntimeMonitoringAsync().ConfigureAwait(false); }
+                try
+                {
+                    await _axisService.ShutdownWaveAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    // 停车异常也要结束独立采样。
+                    await _axisService.ShutdownRuntimeMonitoringAsync().ConfigureAwait(false);
+                }
+
                 // WhenAll 等待所有任务退出；某个任务取消也不能提前释放 Router。
                 await Task.WhenAll(DisposeMonitorAsync(), _monitorRefreshTask, _startupTask).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { Debug.WriteLine("监控退出失败：" + ex); }
-            try { _axisService?.Dispose(); }
-            catch (Exception ex) { Debug.WriteLine("手动 ADS 退出失败：" + ex); }
-            try { await _router.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { Debug.WriteLine("Router 退出失败：" + ex); }
+            catch (OperationCanceledException ex)
+            {
+                Debug.WriteLine("退出时任务已取消：" + ex.Message);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("监控退出失败：" + ex);
+            }
+
+            // 分别释放客户端和 Router，前一步失败也要继续清理后续资源。
+            try
+            {
+                _axisService?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("手动 ADS 退出失败：" + ex);
+            }
+
+            try
+            {
+                await _router.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Router 退出失败：" + ex);
+            }
+
             if (_recordOperations) await DatabaseSyncService.Shared.StopAsync().ConfigureAwait(false);
             _lifetimeCancellation.Dispose();
         }
@@ -511,7 +575,10 @@ namespace Page_switching
                 _lastAdsConnected = connected;
             }
             snapshot ??= _monitorService.LatestSnapshot;
-            adsStatusLabel.Text = $"● ADS：手动{(connected ? "已连接" : "未连接")} / 监控{(snapshot.IsConnected ? "已连接" : "未连接")}";
+            // 手动和监控使用独立连接。即使已连接，监控数据过期也要显示警告色。
+            string manual_status = connected ? "已连接" : "未连接";
+            string monitor_status = snapshot.IsConnected ? "已连接" : "未连接";
+            adsStatusLabel.Text = $"● ADS：手动{manual_status} / 监控{monitor_status}";
             adsStatusLabel.ForeColor = connected && snapshot.IsLive ? UiPalette.Success : UiPalette.Warning;
             var owner = Auto.FormatMonitorField(snapshot.ControlOwner, Auto.FormatControlOwner);
             var mode = Auto.FormatMonitorField(snapshot.ControlMode, Auto.FormatControlMode);

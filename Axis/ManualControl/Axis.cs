@@ -17,7 +17,7 @@ public sealed class Axis
 
     public int AxisNumber { get; }
 
-    // 最近一次读取结果；连接状态和操作许可仍以共享服务为准。
+    // 读取缓存不会访问 PLC。连接状态和操作许可仍以共享服务为准。
     public AxisSnapshot Snapshot
     {
         get
@@ -71,8 +71,11 @@ public sealed class Axis
         return _axisService.HomeAxisAsync(AxisNumber, cancellationToken);
     }
 
-    internal Task HomeAsync(double home_offset, CancellationToken token) =>
-        _axisService.HomeAxisAsync(AxisNumber, home_offset, token);
+    // 手动页传入本轴的配置偏移，服务根据偏移是否为零选择回零流程。
+    internal Task HomeAsync(double home_offset, CancellationToken token)
+    {
+        return _axisService.HomeAxisAsync(AxisNumber, home_offset, token);
+    }
 
     // 请求本轴停止；是否已经停稳仍查看实际反馈。
     public Task StopAsync(CancellationToken cancellationToken)
@@ -80,7 +83,8 @@ public sealed class Axis
         return _axisService.StopAxisAsync(AxisNumber, cancellationToken);
     }
 
-    // start=true 按下点动，start=false 松开点动；写入顺序由共享服务保持。
+    // positive 选择方向。按下时先写速度再置位方向，松开时只清除原方向。
+    // 任务完成代表写入结束，手动页还要通过 WaitForJogStoppedAsync 确认停稳。
     public Task JogAsync(bool positive, bool start, double speed, CancellationToken cancellationToken)
     {
         return _axisService.JogAsync(AxisNumber, positive, start, speed, cancellationToken);

@@ -18,6 +18,8 @@ namespace Page_switching
         // 停止可以在普通命令等待时继续受理；计数拦截普通命令，版本防止旧结果覆盖新提示。
         private int _stopRequestsInProgress;
         private long _stopRequestVersion;
+
+        // 按下时保存轴和方向。松手后 _jogActive 变为 false，但确认停稳后才清空 _jogAxis。
         private bool _jogActive;
         private bool _jogPositive;
         private bool _jogStartFailed;
@@ -25,6 +27,8 @@ namespace Page_switching
         private CancellationTokenSource? _pendingJogStart;
         private Task _jogStopTask = Task.CompletedTask;
         private string? _jogStopStatus;
+
+        // 选轴后重新读取速度上限，版本号用于排除上一次选轴的迟到结果。
         private decimal? _jogSpeedLimit;
         private long _nextJogLimitRead;
         private int _jogLimitVersion;
@@ -384,47 +388,65 @@ namespace Page_switching
         private async void EnableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                enableAllButton, token => _axisService.EnableAllAsync(token), "全部轴使能请求已发送，请查看各轴实际状态");
+                enableAllButton, _axisService.EnableAllAsync, "全部轴使能请求已发送，请查看各轴实际状态");
         }
 
         // 点击后将四根轴的使能变量全部写为 false。
         private async void DisableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                disableAllButton, token => _axisService.DisableAllAsync(token), "全部轴取消使能请求已发送，请查看各轴实际状态");
+                disableAllButton, _axisService.DisableAllAsync, "全部轴取消使能请求已发送，请查看各轴实际状态");
         }
 
         // 点击后触发四根轴的报警复位变量。
         private async void ResetAlarmButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                resetAlarmButton, token => _axisService.ResetAlarmsAsync(token), "报警复位请求已发送");
+                resetAlarmButton, _axisService.ResetAlarmsAsync, "报警复位请求已发送");
         }
 
         // 点击后触发四根轴的回零变量。
         private async void HomeAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                homeAllButton, token => _axisService.HomeAllAsync(
-                    _axisService.Axes.Select(axis => AppSettings.ReadAxisHomeOffset(axis.AxisNumber))
-                        .ToArray(), token), "全部轴回零请求已发送");
+                homeAllButton, HomeAllWithOffsetsAsync, "全部轴回零请求已发送");
+        }
+
+        private Task HomeAllWithOffsetsAsync(CancellationToken token)
+        {
+            // 在 RunCommandAsync 受理命令后读取配置，读取失败也由页面统一提示。
+            var axes = _axisService.Axes;
+            double[] home_offsets = new double[axes.Count];
+            for (int i = 0; i < axes.Count; i++)
+            {
+                int axis_number = axes[i].AxisNumber;
+                home_offsets[i] = AppSettings.ReadAxisHomeOffset(axis_number);
+            }
+
+            return _axisService.HomeAllAsync(home_offsets, token);
         }
 
         // 点击后触发四根轴的停止变量。
         private async void StopAllButton_Click(object? sender, EventArgs e)
         {
             await RunStopCommandAsync(
-                null, token => _axisService.StopAllAsync(token), "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
+                null, _axisService.StopAllAsync, "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
         }
 
         // 点击后触发当前所选轴的回零变量。
         private async void HomeSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
+
+            // 固定点击时的轴，命令执行时仍读取这根轴的偏移。
+            Task HomeSelectedAxisAsync(CancellationToken token)
+            {
+                double home_offset = AppSettings.ReadAxisHomeOffset(axis.AxisNumber);
+                return axis.HomeAsync(home_offset, token);
+            }
+
             await RunCommandAsync(
-                homeSelectedButton, token => axis.HomeAsync(
-                    AppSettings.ReadAxisHomeOffset(axis.AxisNumber), token),
-                $"轴 {axis.AxisNumber} 回零请求已发送");
+                homeSelectedButton, HomeSelectedAxisAsync, $"轴 {axis.AxisNumber} 回零请求已发送");
         }
 
         // 点击后触发当前所选轴的停止变量。
@@ -432,7 +454,7 @@ namespace Page_switching
         {
             Axis axis = SelectedAxis;
             await RunStopCommandAsync(
-                axis, token => axis.StopAsync(token),
+                axis, axis.StopAsync,
                 $"已请求轴 {axis.AxisNumber} 停止，正在发送命令……", $"轴 {axis.AxisNumber} 停止命令已发送");
         }
 
@@ -457,7 +479,10 @@ namespace Page_switching
         // 写入点动速度和方向启动信号。
         private async Task StartJogAsync(bool positive)
         {
-            if (_jogAxis is not null || _commandInProgress || _stopRequestsInProgress > 0 || IsDisposed || !_jogSpeedLimit.HasValue)
+            // 原轴未确认停稳前，即使已经松开按钮，也不能开始下一次点动。
+            bool has_pending_jog = _jogAxis is not null;
+            bool is_command_busy = _commandInProgress || _stopRequestsInProgress > 0;
+            if (has_pending_jog || is_command_busy || IsDisposed || !_jogSpeedLimit.HasValue)
             {
                 return;
             }
@@ -506,7 +531,15 @@ namespace Page_switching
         }
 
         // 松手、移出按钮、切轴和切页往往相邻，只提交一次方向清除。
-        private Task StopActiveJogAsync() => _jogActive ? ConfirmJogStopAsync() : _jogStopTask;
+        private Task StopActiveJogAsync()
+        {
+            if (_jogActive)
+            {
+                return ConfirmJogStopAsync();
+            }
+
+            return _jogStopTask;
+        }
 
         // 退出时先处理仍按住或未确认的点动，再释放手动 ADS 客户端。
         internal Task FinishJogOnCloseAsync()
@@ -558,11 +591,16 @@ namespace Page_switching
 
             if (!IsDisposed) UpdateSelectedAxisDetails();
             // 确认成功不覆盖点动启动失败的原始原因，也不盖掉后来发出的显式停止结果。
-            if (CanUpdateCommandStatus(stopRequestVersion) && _stopRequestsInProgress == 0 &&
-                (!startFailed || _jogStopStatus is not null))
+            bool can_update_status = CanUpdateCommandStatus(stopRequestVersion) && _stopRequestsInProgress == 0;
+            bool should_keep_start_error = startFailed && _jogStopStatus is null;
+            if (can_update_status && !should_keep_start_error)
+            {
                 ShowCommandResult(result);
+            }
             else
+            {
                 OperationJournal.Record("手动控制", result);
+            }
         }
 
         // 显示命令提交结果，再刷新 PLC 实际状态；提交成功不等于动作已经完成。
@@ -627,7 +665,8 @@ namespace Page_switching
             }
 
             _stopRequestsInProgress++;
-            bool stopsJog = _jogAxis is not null && (axis is null || ReferenceEquals(_jogAxis, axis));
+            bool is_stop_all = axis is null;
+            bool stopsJog = _jogAxis is not null && (is_stop_all || ReferenceEquals(_jogAxis, axis));
             if (stopsJog) _pendingJogStart?.Cancel();
             // 每次停止先递增序号，再保存本次序号，避免旧任务覆盖新的停止结果。
             _stopRequestVersion++;
