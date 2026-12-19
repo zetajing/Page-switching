@@ -37,6 +37,8 @@ internal sealed record MachineDiagnosticsSnapshot(PlcMachineMonitor Frame,
 
 public sealed partial class AxisService
 {
+    private const int DIAGNOSTIC_PARAMETERS_TIMEOUT_MS = 1000;
+
     // 整机状态先单独读取，释放门锁后页面就能显示这份快照。
     internal async Task<MachineDiagnosticsSnapshot> ReadDiagnosticFrameAsync(CancellationToken token)
     {
@@ -52,16 +54,18 @@ public sealed partial class AxisService
             frame.ValidateLayout();
             return new(frame, null, DateTimeOffset.Now, null);
         }
-        finally { _operationGate.Release(); }
+        finally
+        {
+            _operationGate.Release();
+        }
     }
 
     // 诊断页参数另行排队并限时，留出发送控制权心跳和停止命令的机会。
     internal async Task<AxisTrajectoryLimits[]> ReadDiagnosticParametersAsync(CancellationToken token)
     {
         ThrowIfDisposed();
-        const int timeoutMilliseconds = 1000;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(timeoutMilliseconds);
+        timeout.CancelAfter(DIAGNOSTIC_PARAMETERS_TIMEOUT_MS);
         try
         {
             await _operationGate.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -72,38 +76,68 @@ public sealed partial class AxisService
                 timeout.Token.ThrowIfCancellationRequested();
                 return limits;
             }
-            finally { _operationGate.Release(); }
+            finally
+            {
+                _operationGate.Release();
+            }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            throw new TimeoutException($"读取 GVL_motion.aConfig[1..4] 超时（{timeoutMilliseconds} ms，含排队）。");
+            throw new TimeoutException($"读取 GVL_motion.aConfig[1..4] 超时（{DIAGNOSTIC_PARAMETERS_TIMEOUT_MS} ms，含排队）。");
         }
     }
 
     // 诊断与点位预检共用同一读参方法，不在上位机另设默认限值。
     private static async Task<AxisTrajectoryLimits[]> ReadAxisLimitsAsync(AdsClient client, CancellationToken token)
     {
-        string[] fields = ["lrMinPosition", "lrMaxPosition", "lrMaxVelocity", "lrMaxAcceleration",
-            "lrStopDeceleration", "lrStartTolerance", "lrInitVelocity"];
+        // PLC 轴号从 1 开始。每轴连续读取 7 个字段，下面按同一顺序还原各轴参数。
+        const int AXIS_COUNT = 4;
+        string[] fields =
+        {
+            "lrMinPosition", "lrMaxPosition", "lrMaxVelocity", "lrMaxAcceleration",
+            "lrStopDeceleration", "lrStartTolerance", "lrInitVelocity"
+        };
         var requests = new List<ReadRequest>();
-        for (int axis = 1; axis <= 4; axis++)
+        for (int axis_number = 1; axis_number <= AXIS_COUNT; axis_number++)
+        {
             foreach (string field in fields)
-                requests.Add(new(client.DeviceId, $"GVL_motion.aConfig[{axis}].{field}", DataType.Double));
+            {
+                string address = $"GVL_motion.aConfig[{axis_number}].{field}";
+                requests.Add(new ReadRequest(client.DeviceId, address, DataType.Double));
+            }
+        }
+
         try
         {
-            var values = (await client.ReadManyAsync(requests, token).ConfigureAwait(false)).Values;
+            var response = await client.ReadManyAsync(requests, token).ConfigureAwait(false);
+            var values = response.Values;
             if (values.Count != requests.Count)
-                throw new InvalidDataException($"轴参数读取数量不符：收到 {values.Count}，需要 {requests.Count}。");
-            for (int index = 0; index < values.Count; index++)
-                if (values[index].Quality != QualityStatus.Good || values[index].Value is not double value || !double.IsFinite(value))
-                    throw new InvalidDataException($"轴参数 {requests[index].Address} 反馈无效。");
-            var limits = new AxisTrajectoryLimits[4];
-            for (int axis = 0; axis < 4; axis++)
             {
-                int offset = axis * fields.Length;
-                limits[axis] = new((double)values[offset].Value!, (double)values[offset + 1].Value!,
-                    (double)values[offset + 2].Value!, (double)values[offset + 3].Value!,
-                    (double)values[offset + 4].Value!, (double)values[offset + 5].Value!, (double)values[offset + 6].Value!);
+                throw new InvalidDataException($"轴参数读取数量不符：收到 {values.Count}，需要 {requests.Count}。");
+            }
+
+            // 任一参数无效时整批作废，不能用默认值代替现场限值。
+            for (int i = 0; i < values.Count; i++)
+            {
+                var item = values[i];
+                if (item.Quality != QualityStatus.Good || item.Value is not double value || !double.IsFinite(value))
+                {
+                    throw new InvalidDataException($"轴参数 {requests[i].Address} 反馈无效。");
+                }
+            }
+
+            var limits = new AxisTrajectoryLimits[AXIS_COUNT];
+            for (int i = 0; i < limits.Length; i++)
+            {
+                int offset = i * fields.Length;
+                limits[i] = new AxisTrajectoryLimits(
+                    MinPosition: (double)values[offset].Value!,
+                    MaxPosition: (double)values[offset + 1].Value!,
+                    MaxVelocity: (double)values[offset + 2].Value!,
+                    MaxAcceleration: (double)values[offset + 3].Value!,
+                    StopDeceleration: (double)values[offset + 4].Value!,
+                    StartTolerance: (double)values[offset + 5].Value!,
+                    InitVelocity: (double)values[offset + 6].Value!);
             }
             return limits;
         }

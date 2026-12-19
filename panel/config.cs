@@ -5,6 +5,9 @@ namespace Page_switching.panel;
 
 public partial class Config : UserControl
 {
+    private const int DATABASE_TEST_TIMEOUT_SECONDS = 20;
+    private const int AMS_NET_ID_PART_COUNT = 6;
+
     private readonly LoginUser? _currentUser;
     internal event EventHandler? MonitoringSettingsRequested;
     // 初始化配置页面并加载程序目录下的 appsettings.json。
@@ -16,7 +19,6 @@ public partial class Config : UserControl
         InitializeComponent();
         monitoringSettingsButton.Enabled = user?.IsAdministrator == true;
         LoadSettings();
-        LoadDatabaseSettings();
     }
 
     private void MonitoringSettingsButton_Click(object? sender, EventArgs e)
@@ -26,13 +28,14 @@ public partial class Config : UserControl
         MonitoringSettingsRequested?.Invoke(this, e);
     }
 
-    // 加载 ADS 和波形程序配置后，再按当前选项更新控件可用状态。
+    // 只把配置加载到页面，不连接 PLC 或数据库。
     private void LoadSettings()
     {
         LoadWaveGeneratorSettings();
         LoadRouterSettings();
         UpdateWaveGeneratorState();
         UpdateInputState();
+        LoadDatabaseSettings();
     }
 
     private void LoadWaveGeneratorSettings()
@@ -145,33 +148,60 @@ public partial class Config : UserControl
     {
         if (_currentUser?.IsAdministrator != true) return;
         _testDatabaseButton.Enabled = false;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(DATABASE_TEST_TIMEOUT_SECONDS));
         try
         {
-            string connection = ValidateDatabaseSettings(_databaseConnectionTextBox.Text.Trim(),
-                _databaseUserNameTextBox.Text.Trim(), _databasePasswordTextBox.Text);
-            await DatabaseStore.InitializeAsync(DatabaseStore.Normalize(connection), timeout.Token);
-            if (!IsDisposed) _databaseStateLabel.Text = "连接成功，8张数据表已就绪；请保存配置后启用同步。";
+            string connection_string = _databaseConnectionTextBox.Text.Trim();
+            string user_name = _databaseUserNameTextBox.Text.Trim();
+            // 密码中的首尾空格可能是有效字符。
+            string password = _databasePasswordTextBox.Text;
+            string connection = ValidateDatabaseSettings(connection_string, user_name, password);
+
+            string normalized_connection = DatabaseStore.Normalize(connection);
+            await DatabaseStore.InitializeAsync(normalized_connection, timeout.Token);
+            if (!IsDisposed)
+            {
+                _databaseStateLabel.Text = "连接成功，8张数据表已就绪；请保存配置后启用同步。";
+            }
             OperationJournal.Record("数据库", "连接测试及数据表初始化成功");
         }
         catch (Exception ex)
         {
             if (!IsDisposed) _databaseStateLabel.Text = "连接或初始化失败：" + ex.Message;
         }
-        finally { if (!IsDisposed) _testDatabaseButton.Enabled = true; }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _testDatabaseButton.Enabled = true;
+            }
+        }
     }
 
     // 校验通过后才将页面账号密码写入连接字符串。
     private string ValidateDatabaseSettings(string connectionString, string userName, string password)
     {
-        if (_databaseEnabledCheckBox.Checked && string.IsNullOrWhiteSpace(connectionString))
+        bool has_connection = !string.IsNullOrWhiteSpace(connectionString);
+        if (_databaseEnabledCheckBox.Checked && !has_connection)
+        {
             throw new InvalidOperationException("启用数据库日志时，连接字符串不能为空。");
-        if (!string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(userName))
+        }
+
+        bool has_password = !string.IsNullOrWhiteSpace(password);
+        if (has_password && string.IsNullOrWhiteSpace(userName))
+        {
             throw new InvalidOperationException("填写数据库密码时，账号不能为空。");
-        // 保存与连接测试使用相同校验，禁止将无效配置交给后台补传。
-        if (string.IsNullOrWhiteSpace(connectionString)) return connectionString;
-        connectionString = DatabaseStore.Normalize(connectionString);
-        return DatabaseStore.Normalize(AddSqlServerCredentials(connectionString, userName, password));
+        }
+
+        // 关闭数据库时允许空连接字符串，仍保留上面的账号校验。
+        if (!has_connection)
+        {
+            return connectionString;
+        }
+
+        string normalized_connection = DatabaseStore.Normalize(connectionString);
+        string connection_with_credentials = AddSqlServerCredentials(normalized_connection, userName, password);
+        return DatabaseStore.Normalize(connection_with_credentials);
     }
 
     // 打开文件选择框，让用户选择波形生成程序。
@@ -284,9 +314,11 @@ public partial class Config : UserControl
     private void UpdateWaveGeneratorState()
     {
         var useWaveMaker = IsWaveMakerModeSelected();
-        waveGeneratorPathTextBox.Enabled = !useWaveMaker && !IsLegacyModeSelected();
-        browseWaveGeneratorButton.Enabled = !useWaveMaker && !IsLegacyModeSelected();
-        if (IsLegacyModeSelected())
+        bool is_legacy_mode = IsLegacyModeSelected();
+        bool needs_wfast_path = !useWaveMaker && !is_legacy_mode;
+        waveGeneratorPathTextBox.Enabled = needs_wfast_path;
+        browseWaveGeneratorButton.Enabled = needs_wfast_path;
+        if (is_legacy_mode)
         {
             waveGeneratorStateLabel.Text = "从下方波形程序目录调用WP-5-6.exe，生成旧格式造波板位移。";
             waveGeneratorStateLabel.ForeColor = UiPalette.SecondaryText;
@@ -344,20 +376,24 @@ public partial class Config : UserControl
         try
         {
             ValidateRouterInputs();
-            var port = decimal.ToInt32(routerTcpPortInput.Value);
+            // Router 监听和回环使用同一个 TCP 端口，PLC 的 ADS 端口单独配置。
+            int router_tcp_port = decimal.ToInt32(routerTcpPortInput.Value);
+            string plc_address = remoteAddressTextBox.Text.Trim();
+            string plc_net_id = remoteNetIdTextBox.Text.Trim();
             var path = AppSettings.Save(
                 ("AdsTcpRouterEnabled", routerEnabledCheckBox.Checked),
                 ("AdsTcpRouterName", routerNameTextBox.Text.Trim()),
                 ("AdsTcpRouterLocalNetId", localNetIdTextBox.Text.Trim()),
-                ("AdsTcpRouterTcpPort", port),
+                ("AdsTcpRouterTcpPort", router_tcp_port),
                 ("AdsTcpRouterLoopbackIp", "127.0.0.1"),
-                ("AdsTcpRouterLoopbackPort", port),
+                ("AdsTcpRouterLoopbackPort", router_tcp_port),
                 ("AdsTcpRouterRemoteName", remoteNameTextBox.Text.Trim()),
-                ("AdsTcpRouterRemoteAddress", remoteAddressTextBox.Text.Trim()),
-                ("AdsAmsNetId", remoteNetIdTextBox.Text.Trim()));
+                ("AdsTcpRouterRemoteAddress", plc_address),
+                ("AdsAmsNetId", plc_net_id));
 
             ShowSaveResult($"已保存到 {Path.GetFileName(path)}，重启后生效。", UiPalette.Success,
-                $"ADS连接配置已保存到 {path}：独立Router={routerEnabledCheckBox.Checked}，PLC IP={remoteAddressTextBox.Text.Trim()}，目标AMS Net ID={remoteNetIdTextBox.Text.Trim()}；重启后生效。");
+                $"ADS连接配置已保存到 {path}：独立Router={routerEnabledCheckBox.Checked}"
+                + $"，PLC IP={plc_address}，目标AMS Net ID={plc_net_id}；重启后生效。");
         }
         catch (Exception ex)
         {
@@ -412,9 +448,19 @@ public partial class Config : UserControl
     private static void ValidateAmsNetId(string value, string caption)
     {
         var parts = value.Trim().Split('.');
-        if (parts.Length != 6 || parts.Any(part => !byte.TryParse(part, out _)))
+        string error_message = $"{caption} 必须是六段数字，例如 192.168.1.20.1.1。";
+        if (parts.Length != AMS_NET_ID_PART_COUNT)
         {
-            throw new InvalidOperationException($"{caption} 必须是六段数字，例如 192.168.1.20.1.1。");
+            throw new InvalidOperationException(error_message);
+        }
+
+        // AMS Net ID 的每一段都必须能表示为一个字节（0～255）。
+        foreach (string part in parts)
+        {
+            if (!byte.TryParse(part, out _))
+            {
+                throw new InvalidOperationException(error_message);
+            }
         }
     }
 

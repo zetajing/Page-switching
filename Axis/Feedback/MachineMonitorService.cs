@@ -40,19 +40,43 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
         {
             lock (_stateSync)
             {
-                var snapshot = _snapshot with { IsConnected = !_disposed && _client?.IsConnected == true };
-                if (!snapshot.IsConnected)
-                    return snapshot.WithoutAvailability(MachineMonitorQuality.Disconnected,
-                        _disposed ? "监控已停止" : snapshot.ErrorMessage ?? "监控未连接");
-                if (_lastSuccessTick.HasValue && HasElapsed(_lastSuccessTick.Value, _options.StaleAfterMilliseconds))
-                    return snapshot.WithoutAvailability(MachineMonitorQuality.Stale, "超过 3 秒未收到有效反馈");
+                // 先看连接和整帧时效，再判断 PLC 是否仍在更新心跳。
+                bool is_connected = !_disposed && _client?.IsConnected == true;
+                var snapshot = _snapshot with { IsConnected = is_connected };
+                if (!is_connected)
+                {
+                    string reason = _disposed ? "监控已停止" : snapshot.ErrorMessage ?? "监控未连接";
+                    return snapshot.WithoutAvailability(MachineMonitorQuality.Disconnected, reason);
+                }
+
+                int stale_after_ms = _options.StaleAfterMilliseconds;
+                decimal stale_after_seconds = stale_after_ms / 1000m;
+                bool is_frame_stale = _lastSuccessTick.HasValue && HasElapsed(_lastSuccessTick.Value, stale_after_ms);
+                if (is_frame_stale)
+                {
+                    return snapshot.WithoutAvailability(MachineMonitorQuality.Stale, $"超过 {stale_after_seconds} 秒未收到有效反馈");
+                }
+
                 if (!snapshot.Heartbeat.IsAvailable)
-                    return snapshot.WithoutMachineAvailability(snapshot.OverallQuality,
-                        "PLC 心跳不可用：" + (snapshot.Heartbeat.ErrorMessage ?? "未读取"));
-                if (_lastHeartbeatTick.HasValue && HasElapsed(_lastHeartbeatTick.Value, _options.StaleAfterMilliseconds))
-                    return snapshot.WithoutMachineAvailability(MachineMonitorQuality.HeartbeatStalled, "PLC 心跳超过 3 秒未变化");
+                {
+                    string reason = snapshot.Heartbeat.ErrorMessage ?? "未读取";
+                    return snapshot.WithoutMachineAvailability(snapshot.OverallQuality, "PLC 心跳不可用：" + reason);
+                }
+
+                bool is_heartbeat_stalled = _lastHeartbeatTick.HasValue
+                    && HasElapsed(_lastHeartbeatTick.Value, stale_after_ms);
+                if (is_heartbeat_stalled)
+                {
+                    return snapshot.WithoutMachineAvailability(
+                        MachineMonitorQuality.HeartbeatStalled, $"PLC 心跳超过 {stale_after_seconds} 秒未变化");
+                }
+
                 if (!_heartbeatConfirmed)
-                    return snapshot.WithoutMachineAvailability(MachineMonitorQuality.WaitingHeartbeat, "等待 PLC 心跳变化确认机器状态");
+                {
+                    return snapshot.WithoutMachineAvailability(
+                        MachineMonitorQuality.WaitingHeartbeat, "等待 PLC 心跳变化确认机器状态");
+                }
+
                 return snapshot;
             }
         }
@@ -76,11 +100,23 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
             bool needsClientReset;
             lock (_stateSync)
             {
-                if (_failureSinceTick.HasValue && !HasElapsed(_failureSinceTick.Value, _options.ReconnectIntervalMilliseconds))
+                // 重试间隔从上次失败算起，等待期间不建立新连接。
+                bool is_waiting_to_retry = _failureSinceTick.HasValue
+                    && !HasElapsed(_failureSinceTick.Value, _options.ReconnectIntervalMilliseconds);
+                if (is_waiting_to_retry)
+                {
                     return LatestSnapshot;
-                needsClientReset = _resetClient || _failureSinceTick.HasValue || (_client is not null && !_client.IsConnected);
+                }
+
+                bool has_previous_failure = _resetClient || _failureSinceTick.HasValue;
+                needsClientReset = has_previous_failure || (_client is not null && !_client.IsConnected);
             }
-            if (needsClientReset) await CloseClientAsync().ConfigureAwait(false);
+
+            if (needsClientReset)
+            {
+                await CloseClientAsync().ConfigureAwait(false);
+            }
+
             lock (_stateSync)
             {
                 _client ??= new AdsClient(new AdsClientOptions
@@ -122,13 +158,18 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
                 timeout.Token.ThrowIfCancellationRequested();
                 var error = AdsDiagnostics.DescribeException(ex);
                 // 在线修改后的旧句柄需要重建；单纯缺少符号或类型不匹配不靠重连解决。
-                _resetClient = error.Contains("DeviceSymbolVersionInvalid", StringComparison.OrdinalIgnoreCase)
-                    || (error.Contains("ReadAny", StringComparison.OrdinalIgnoreCase)
-                    && error.Contains("DeviceSymbolNotFound", StringComparison.OrdinalIgnoreCase));
+                bool has_invalid_version = error.Contains("DeviceSymbolVersionInvalid", StringComparison.OrdinalIgnoreCase);
+                bool has_missing_read_symbol = error.Contains("ReadAny", StringComparison.OrdinalIgnoreCase)
+                    && error.Contains("DeviceSymbolNotFound", StringComparison.OrdinalIgnoreCase);
+                _resetClient = has_invalid_version || has_missing_read_symbol;
+
                 var message = $"读取 {_options.SnapshotSymbol} 失败：{error}；请核对配套 PLC 结构体是否已部署。";
                 SaveFrame(new MachineMonitorSnapshot { IsConnected = true }
                     .WithoutAvailability(MachineMonitorQuality.Unavailable, message));
-                if (!IsContractError(error)) RecordCommunicationFailure(message, startedAt);
+                if (!IsContractError(error))
+                {
+                    RecordCommunicationFailure(message, startedAt);
+                }
                 return LatestSnapshot;
             }
 
@@ -178,7 +219,10 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
             if (snapshot.Heartbeat.IsAvailable && snapshot.Heartbeat.Value is uint heartbeat)
             {
                 // 首帧建立基线，之后变化才确认运行，同时支持计数回绕与 PLC 重启。
-                if (!_lastHeartbeat.HasValue) _lastHeartbeatTick = Environment.TickCount64;
+                if (!_lastHeartbeat.HasValue)
+                {
+                    _lastHeartbeatTick = Environment.TickCount64;
+                }
                 else if (heartbeat != _lastHeartbeat.Value)
                 {
                     _heartbeatConfirmed = true;
@@ -264,14 +308,25 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
-        try { _lifetime.Cancel(); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("监控取消失败：" + ex); }
+        try
+        {
+            _lifetime.Cancel();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("监控取消失败：" + ex);
+        }
+
+        // 取消请求发出后，等正在执行的读取释放锁，再断开客户端。
         await _refreshGate.WaitAsync().ConfigureAwait(false);
         try
         {
             await CloseClientAsync().ConfigureAwait(false);
         }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("监控连接清理失败：" + ex); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("监控连接清理失败：" + ex);
+        }
         finally
         {
             _refreshGate.Release();
