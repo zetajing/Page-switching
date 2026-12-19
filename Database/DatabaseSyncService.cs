@@ -8,6 +8,10 @@ namespace Page_switching;
 // 使用Total的存储接口逐批补传；本地游标仅在DLL确认写入成功后推进。
 internal sealed class DatabaseSyncService
 {
+    private const int SYNC_DELAY_MS = 5000;
+    private const int STOP_WAIT_SECONDS = 2;
+    private const int BATCH_SIZE = 200;
+
     internal static DatabaseSyncService Shared { get; } = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -26,23 +30,51 @@ internal sealed class DatabaseSyncService
         _enabled = enabled ?? (() => DatabaseStore.Enabled);
         _connection = connection ?? (() => DatabaseStore.ConnectionString);
     }
-    internal void Start() { if (_worker.IsCompleted) _worker = Task.Run(LoopAsync); }
+
+    internal void Start()
+    {
+        if (_worker.IsCompleted)
+        {
+            _worker = Task.Run(LoopAsync);
+        }
+    }
+
     private async Task LoopAsync()
     {
         while (!_lifetime.IsCancellationRequested)
         {
-            try { await Task.Delay(5000, _lifetime.Token).ConfigureAwait(false); await SynchronizeAsync(_lifetime.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { break; }
-            catch (Exception ex) { Status = "同步失败，本地记录已保留：" + ex.Message; }
+            try
+            {
+                // 启动后先等 5 秒。每轮结束后再等 5 秒，不让慢查询造成任务堆积。
+                await Task.Delay(SYNC_DELAY_MS, _lifetime.Token).ConfigureAwait(false);
+                await SynchronizeAsync(_lifetime.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Status = "同步失败，本地记录已保留：" + ex.Message;
+            }
         }
     }
+
     internal async Task StopAsync()
     {
         _lifetime.Cancel();
-        try { await _worker.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("数据库有界退出：" + ex.Message); }
+        try
+        {
+            // 限制主窗体等待时间，超时并不表示底层 SQL 调用已经退出。
+            await _worker.WaitAsync(TimeSpan.FromSeconds(STOP_WAIT_SECONDS)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("数据库有界退出：" + ex.Message);
+        }
     }
 
+    // 定时补传、页面立即同步、采集结束后的同步共用一把锁。
     internal async Task<int> SynchronizeAsync(CancellationToken token = default)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
@@ -51,148 +83,336 @@ internal sealed class DatabaseSyncService
         var stores = new List<IInduLinkHistoryStore>();
         try
         {
-            if (!_enabled()) { Status = "数据库未启用，本地文件继续保存。"; return 0; }
+            if (!_enabled())
+            {
+                Status = "数据库未启用，本地文件继续保存。";
+                return 0;
+            }
+
             Status = "正在同步本地归档……";
             string connection = _connection();
-            // 游标按目标服务器/数据库隔离，改密码不触发整库重放。
+            // 进度按服务器和数据库隔离。更改密码不会触发整库重放。
             var target = new System.Data.SqlClient.SqlConnectionStringBuilder(connection);
             string destination = Hash(target.DataSource + "|" + target.InitialCatalog);
-            string cursorRoot = Path.Combine(DatabaseArchive.Root, "sync", destination);
-            Directory.CreateDirectory(cursorRoot);
-            // 迁移过的归档沿用旧路径计算数据库标识和游标，避免搬目录引起重复补传。
-            string archiveIdentity = DatabaseArchive.IdentityRoot;
-            string ArchiveSource(string path) => Path.Combine(archiveIdentity, Path.GetRelativePath(DatabaseArchive.Root, path));
-            string monitoringIdentity = archiveIdentity == Path.GetFullPath(DatabaseArchive.Root)
-                ? MonitoringRoot : Path.Combine(Path.GetDirectoryName(archiveIdentity)!, "AxisMonitoring");
+            string cursor_root = Path.Combine(DatabaseArchive.Root, "sync", destination);
+            Directory.CreateDirectory(cursor_root);
+
+            // 迁移过的文件仍按原路径识别，避免搬目录后重复入库。
+            string archive_identity = DatabaseArchive.IdentityRoot;
+            string monitoring_identity = MonitoringRoot;
+            if (archive_identity != Path.GetFullPath(DatabaseArchive.Root))
+            {
+                monitoring_identity = Path.Combine(Path.GetDirectoryName(archive_identity)!, "AxisMonitoring");
+            }
+
             for (int kind = 0; kind < DatabaseStore.Names.Length; kind++)
             {
-                var store = _open(kind, connection); stores.Add(store);
+                var store = _open(kind, connection);
+                stores.Add(store);
                 await store.InitializeAsync(token).ConfigureAwait(false);
             }
-            int count = 0, failures = 0; string? lastError = null;
-            async Task Import(string path, Func<Task> save)
-            {
-                token.ThrowIfCancellationRequested();
-                try { await save().ConfigureAwait(false); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch (Exception ex) { failures++; lastError = Path.GetFileName(path) + "：" + ex.Message; }
-            }
-            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "operations"), "*.jsonl"))
-            {
-                await Import(path, async () =>
-                {
-                    string source = ArchiveSource(path);
-                    string marker = Path.Combine(cursorRoot, Hash(source) + ".lines");
-                    int offset = File.Exists(marker) ? int.Parse(await File.ReadAllTextAsync(marker, token).ConfigureAwait(false)) : 0;
-                    string id = Hash(Environment.MachineName + "|" + source);
-                    // 丢失游标时完整重建该小时，避免旧分批边界留下重复记录。
-                    if (offset == 0) await stores[0].DeleteAsync(new HistoryQueryFilter { DeviceId = id }, token).ConfigureAwait(false);
-                    while (true)
-                    {
-                        var items = DatabaseArchive.ReadOperations(path, offset, 200);
-                        if (items.Count == 0) break;
-                        string batch = "batch/" + offset.ToString("D10") + "/";
-                        var records = items.Select(item => DatabaseStore.JsonRecord(id, batch + (item.RunId?.ToString("N") ?? "general"), item.At, item)).ToArray();
-                        await DatabaseStore.ReplaceBatchAsync(stores[0], id, batch, records, token, prefix: true).ConfigureAwait(false);
-                        offset += items.Count;
-                        await WriteMarkerAsync(marker, offset.ToString(), token).ConfigureAwait(false);
-                        count += items.Count;
-                    }
-                });
-            }
-            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "waves"), "*.json"))
-            {
-                await Import(path, () => Once(path, ArchiveSource(path), async json =>
-                {
-                    var data = Read<DatabaseWaveData>(json);
-                    await WriteStream(2, data.DataId, DatabaseStore.PointBlocks(data, Path.ChangeExtension(path, ".bin")));
-                    await DatabaseStore.ReplaceBatchAsync(stores[1], data.DataId, "metadata",
-                        new[] { DatabaseStore.JsonRecord(data.DataId, "metadata", data.CreatedAt, data) }, token).ConfigureAwait(false);
-                }));
-            }
-            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "runs"), "*.json"))
-            {
-                await Import(path, () => Once(path, ArchiveSource(path), async json =>
-                {
-                    var run = Read<DatabaseWaveRun>(json); string id = run.RunId.ToString("N");
-                    await DatabaseStore.ReplaceBatchAsync(stores[3], id, "metadata",
-                        new[] { DatabaseStore.JsonRecord(id, "metadata", run.StartedAt, run) }, token).ConfigureAwait(false);
-                }));
-            }
-            foreach (string path in Files(MonitoringRoot, "summary.json", SearchOption.AllDirectories))
-            {
-                await Import(path, async () =>
-                {
-                    string json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
-                    var report = Read<AxisMonitoringReport>(json);
-                    if (report.EndedAt is null) return;
-                    string source = Path.Combine(monitoringIdentity, Path.GetRelativePath(MonitoringRoot, path));
-                    await Once(path, source, async _ =>
-                    {
-                        string id = report.RunId.ToString("N");
-                        await WriteStream(4, id, DatabaseStore.AxisRecords(report.RunId, Path.Combine(Path.GetDirectoryName(path)!, "samples.csv")));
-                        await DatabaseStore.ReplaceBatchAsync(stores[7], id, "metadata",
-                            new[] { DatabaseStore.JsonRecord(id, "metadata", report.StartedAt, report) }, token).ConfigureAwait(false);
-                    });
-                });
-            }
-            foreach (var manifest in WaveDataWorkspace.Shared.ListSessions())
-            {
-                if (manifest.EndedAt is null) continue;
-                if (manifest.SyncStatus == "已同步" && manifest.DatabaseDetailVersion >= 1 && manifest.DatabaseTarget == destination) continue;
-                await Import(manifest.CsvPath, async () =>
-                {
-                    try
-                    {
-                        string id = manifest.SessionId.ToString("N");
-                        await WriteStream(6, id, DatabaseStore.SensorRecords(manifest));
-                        await DatabaseStore.ReplaceBatchAsync(stores[5], id, "metadata",
-                            new[] { DatabaseStore.JsonRecord(id, "metadata", manifest.StartedAt,
-                                new { manifest.SessionId, manifest.RunId, manifest.StartedAt, manifest.EndedAt,
-                                    manifest.DeviceAddress, manifest.SampleRateHz, manifest.CalibrationVersion,
-                                    manifest.Channels, manifest.SampleCount, manifest.CsvPath, manifest.IsLegacyImport, DataRecorded = true }) }, token).ConfigureAwait(false);
-                        WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, null, destination); count++;
-                    }
-                    catch (Exception ex) { WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, ex.Message, destination); throw; }
-                });
-            }
-            Status = failures == 0 ? $"同步完成：{count}条记录或归档任务；{DateTimeOffset.Now:HH:mm:ss}" : $"已同步{count}项，{failures}项待重试：{lastError}";
-            if (failures == 0) LastSuccess = DateTimeOffset.Now;
-            return count;
 
-            async Task Once(string path, string source, Func<string, Task> save)
+            var round = new SyncRound(stores, cursor_root, token);
+            await round.SyncFilesAsync(archive_identity, MonitoringRoot, monitoring_identity, destination);
+
+            if (round.Failures == 0)
             {
-                string json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
-                string stamp = Hash(json), marker = Path.Combine(cursorRoot, Hash(source) + ".stamp");
-                if (File.Exists(marker) && await File.ReadAllTextAsync(marker, token).ConfigureAwait(false) == stamp) return;
-                await save(json).ConfigureAwait(false);
-                await WriteMarkerAsync(marker, stamp, token).ConfigureAwait(false); count++;
+                Status = $"同步完成：{round.Count}条记录或归档任务；{DateTimeOffset.Now:HH:mm:ss}";
+                LastSuccess = DateTimeOffset.Now;
             }
-            async Task WriteStream(int kind, string id, IEnumerable<InduLinkDataRecord> records)
+            else
             {
-                var batch = new List<InduLinkDataRecord>(200); int offset = 0;
-                foreach (var record in records)
-                {
-                    token.ThrowIfCancellationRequested(); batch.Add(record);
-                    if (batch.Count == 200) { await Flush(); }
-                }
-                if (batch.Count > 0) await Flush();
-                async Task Flush()
-                {
-                    string address = "batch/" + offset.ToString("D10");
-                    foreach (var record in batch) record.Address = address;
-                    await DatabaseStore.ReplaceBatchAsync(stores[kind], id, address, batch, token).ConfigureAwait(false);
-                    offset += batch.Count; batch.Clear();
-                }
+                Status = $"已同步{round.Count}项，{round.Failures}项待重试：{round.LastError}";
             }
+            return round.Count;
         }
-        catch (Exception ex) { Status = "同步失败，本地记录已保留：" + ex.Message; throw; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Status = "同步已取消，本地记录已保留。";
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Status = "同步失败，本地记录已保留：" + ex.Message;
+            throw;
+        }
         finally
         {
-            foreach (var store in stores) store.Dispose();
-            _gate.Release();
+            try
+            {
+                foreach (var store in stores)
+                {
+                    store.Dispose();
+                }
+            }
+            finally
+            {
+                _gate.Release();
+            }
         }
     }
+
+    // 一轮只使用本轮打开的表和进度目录。切换数据库后下一轮重新创建，不复用旧进度。
+    private sealed class SyncRound
+    {
+        private readonly List<IInduLinkHistoryStore> _stores;
+        private readonly string _cursor_root;
+        private readonly CancellationToken _token;
+        internal int Count { get; private set; }
+        internal int Failures { get; private set; }
+        internal string? LastError { get; private set; }
+
+        internal SyncRound(List<IInduLinkHistoryStore> stores, string cursor_root, CancellationToken token)
+        {
+            _stores = stores;
+            _cursor_root = cursor_root;
+            _token = token;
+        }
+
+        internal async Task SyncFilesAsync(string archive_identity, string monitoring_root,
+            string monitoring_identity, string destination)
+        {
+            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "operations"), "*.jsonl"))
+            {
+                await ImportAsync(path, () => SyncOperationsAsync(path, archive_identity));
+            }
+
+            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "waves"), "*.json"))
+            {
+                await ImportAsync(path, () => SyncWaveFileAsync(path, archive_identity));
+            }
+
+            foreach (string path in Files(Path.Combine(DatabaseArchive.Root, "runs"), "*.json"))
+            {
+                await ImportAsync(path, () => SyncRunAsync(path, archive_identity));
+            }
+
+            foreach (string path in Files(monitoring_root, "summary.json", SearchOption.AllDirectories))
+            {
+                await ImportAsync(path, () => SyncMonitorAsync(path, monitoring_root, monitoring_identity));
+            }
+
+            foreach (var manifest in WaveDataWorkspace.Shared.ListSessions())
+            {
+                if (manifest.EndedAt is null)
+                {
+                    continue;
+                }
+
+                // 旧版本只写过任务索引，或本次换了目标库，仍须补传明细。
+                bool has_synced_details = manifest.SyncStatus == "已同步" && manifest.DatabaseDetailVersion >= 1;
+                if (has_synced_details && manifest.DatabaseTarget == destination)
+                {
+                    continue;
+                }
+
+                await ImportAsync(manifest.CsvPath, () => SyncSensorAsync(manifest, destination));
+            }
+        }
+
+        // 普通失败只影响当前文件，取消请求则结束整轮。
+        private async Task ImportAsync(string path, Func<Task> save)
+        {
+            _token.ThrowIfCancellationRequested();
+            try
+            {
+                await save().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Failures++;
+                LastError = Path.GetFileName(path) + "：" + ex.Message;
+            }
+        }
+
+        private async Task SyncOperationsAsync(string path, string archive_identity)
+        {
+            string source = Path.Combine(archive_identity, Path.GetRelativePath(DatabaseArchive.Root, path));
+            string marker = Path.Combine(_cursor_root, Hash(source) + ".lines");
+            int offset = 0;
+            if (File.Exists(marker))
+            {
+                string saved_lines = await File.ReadAllTextAsync(marker, _token).ConfigureAwait(false);
+                offset = int.Parse(saved_lines);
+            }
+
+            var store = _stores[DatabaseStore.OPERATIONS];
+            string id = Hash(Environment.MachineName + "|" + source);
+            // 无已确认行数时重建该小时，避免旧分批边界留下重复记录。
+            if (offset == 0)
+            {
+                await store.DeleteAsync(new HistoryQueryFilter { DeviceId = id }, _token).ConfigureAwait(false);
+            }
+
+            while (true)
+            {
+                var items = DatabaseArchive.ReadOperations(path, offset, BATCH_SIZE);
+                if (items.Count == 0)
+                {
+                    return;
+                }
+
+                string batch = "batch/" + offset.ToString("D10") + "/";
+                var records = new List<InduLinkDataRecord>(items.Count);
+                foreach (var item in items)
+                {
+                    string run_id = item.RunId?.ToString("N") ?? "general";
+                    records.Add(DatabaseStore.JsonRecord(id, batch + run_id, item.At, item));
+                }
+
+                // 先确认整批写入，再保存行数。中途失败时，下轮从上次确认的位置重放。
+                await DatabaseStore.ReplaceBatchAsync(store, id, batch, records, _token, prefix: true).ConfigureAwait(false);
+                offset += items.Count;
+                await WriteMarkerAsync(marker, offset.ToString(), _token).ConfigureAwait(false);
+                Count += items.Count;
+            }
+        }
+
+        private async Task SyncWaveFileAsync(string path, string archive_identity)
+        {
+            string source = Path.Combine(archive_identity, Path.GetRelativePath(DatabaseArchive.Root, path));
+            string json = await File.ReadAllTextAsync(path, _token).ConfigureAwait(false);
+            await SaveIfChangedAsync(source, json, async () =>
+            {
+                var data = Read<DatabaseWaveData>(json);
+                string binary = Path.ChangeExtension(path, ".bin");
+                var blocks = DatabaseStore.PointBlocks(data, binary);
+                await WriteStreamAsync(DatabaseStore.POINT_BLOCKS, data.DataId, blocks);
+                await SaveMetadataAsync(DatabaseStore.WAVE_FILES, data.DataId, data.CreatedAt, data).ConfigureAwait(false);
+            });
+        }
+
+        private async Task SyncRunAsync(string path, string archive_identity)
+        {
+            string source = Path.Combine(archive_identity, Path.GetRelativePath(DatabaseArchive.Root, path));
+            string json = await File.ReadAllTextAsync(path, _token).ConfigureAwait(false);
+            await SaveIfChangedAsync(source, json, async () =>
+            {
+                var run = Read<DatabaseWaveRun>(json);
+                string id = run.RunId.ToString("N");
+                await SaveMetadataAsync(DatabaseStore.WAVE_RUNS, id, run.StartedAt, run).ConfigureAwait(false);
+            });
+        }
+
+        private async Task SyncMonitorAsync(string path, string monitoring_root, string monitoring_identity)
+        {
+            string json = await File.ReadAllTextAsync(path, _token).ConfigureAwait(false);
+            var report = Read<AxisMonitoringReport>(json);
+            if (report.EndedAt is null)
+            {
+                return;
+            }
+
+            string source = Path.Combine(monitoring_identity, Path.GetRelativePath(monitoring_root, path));
+            // 只读一次报告，保证入库内容与本地完成标记对应同一份 JSON。
+            await SaveIfChangedAsync(source, json, async () =>
+            {
+                string id = report.RunId.ToString("N");
+                string csv = Path.Combine(Path.GetDirectoryName(path)!, "samples.csv");
+                var samples = DatabaseStore.AxisRecords(report.RunId, csv);
+                await WriteStreamAsync(DatabaseStore.AXIS_FEEDBACK, id, samples);
+                await SaveMetadataAsync(DatabaseStore.MONITOR_REPORTS, id, report.StartedAt, report).ConfigureAwait(false);
+            });
+        }
+
+        private async Task SyncSensorAsync(WaveCaptureManifest manifest, string destination)
+        {
+            try
+            {
+                // 明细和索引都写入成功后，才允许把本地任务标记为已同步。
+                string id = manifest.SessionId.ToString("N");
+                var samples = DatabaseStore.SensorRecords(manifest);
+                await WriteStreamAsync(DatabaseStore.SENSOR_SAMPLES, id, samples);
+                var metadata = new
+                {
+                    manifest.SessionId,
+                    manifest.RunId,
+                    manifest.StartedAt,
+                    manifest.EndedAt,
+                    manifest.DeviceAddress,
+                    manifest.SampleRateHz,
+                    manifest.CalibrationVersion,
+                    manifest.Channels,
+                    manifest.SampleCount,
+                    manifest.CsvPath,
+                    manifest.IsLegacyImport,
+                    DataRecorded = true
+                };
+                await SaveMetadataAsync(DatabaseStore.SENSOR_SESSIONS, id, manifest.StartedAt, metadata).ConfigureAwait(false);
+                WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, null, destination);
+                Count++;
+            }
+            catch (Exception ex)
+            {
+                WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, ex.Message, destination);
+                throw;
+            }
+        }
+
+        private Task SaveMetadataAsync(int kind, string id, DateTimeOffset timestamp, object metadata)
+        {
+            var record = DatabaseStore.JsonRecord(id, "metadata", timestamp, metadata);
+            return DatabaseStore.ReplaceBatchAsync(_stores[kind], id, "metadata", new[] { record }, _token);
+        }
+
+        private async Task SaveIfChangedAsync(string source, string json, Func<Task> save)
+        {
+            string stamp = Hash(json);
+            string marker = Path.Combine(_cursor_root, Hash(source) + ".stamp");
+            if (File.Exists(marker))
+            {
+                string previous_stamp = await File.ReadAllTextAsync(marker, _token).ConfigureAwait(false);
+                if (previous_stamp == stamp)
+                {
+                    return;
+                }
+            }
+
+            await save().ConfigureAwait(false);
+            await WriteMarkerAsync(marker, stamp, _token).ConfigureAwait(false);
+            Count++;
+        }
+
+        // 按批读取并写入，内存只保留当前批次，最后不足 200 条也要提交。
+        private async Task WriteStreamAsync(int kind, string id, IEnumerable<InduLinkDataRecord> records)
+        {
+            var batch = new List<InduLinkDataRecord>(BATCH_SIZE);
+            int offset = 0;
+            foreach (var record in records)
+            {
+                _token.ThrowIfCancellationRequested();
+                batch.Add(record);
+                if (batch.Count == BATCH_SIZE)
+                {
+                    await WriteBatchAsync(kind, id, offset, batch);
+                    offset += batch.Count;
+                    batch.Clear();
+                }
+            }
+
+            if (batch.Count > 0)
+            {
+                await WriteBatchAsync(kind, id, offset, batch);
+                batch.Clear();
+            }
+        }
+
+        private async Task WriteBatchAsync(int kind, string id, int offset, List<InduLinkDataRecord> batch)
+        {
+            // 起始偏移决定批次地址，重试时覆盖同一批。
+            string address = "batch/" + offset.ToString("D10");
+            foreach (var record in batch)
+            {
+                record.Address = address;
+            }
+            await DatabaseStore.ReplaceBatchAsync(_stores[kind], id, address, batch, _token).ConfigureAwait(false);
+        }
+    }
+
     private static IEnumerable<string> Files(string path, string pattern, SearchOption option = SearchOption.TopDirectoryOnly) =>
         Directory.Exists(path) ? Directory.EnumerateFiles(path, pattern, option) : Array.Empty<string>();
     private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json) ?? throw new InvalidDataException("归档内容为空。");
@@ -200,7 +420,17 @@ internal sealed class DatabaseSyncService
     private static async Task WriteMarkerAsync(string path, string text, CancellationToken token)
     {
         string temporary = path + ".tmp";
-        try { await File.WriteAllTextAsync(temporary, text, token).ConfigureAwait(false); File.Move(temporary, path, true); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        try
+        {
+            await File.WriteAllTextAsync(temporary, text, token).ConfigureAwait(false);
+            File.Move(temporary, path, true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
     }
 }

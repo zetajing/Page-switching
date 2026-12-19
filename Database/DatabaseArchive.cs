@@ -14,6 +14,7 @@ internal sealed record DatabaseWaveRun(Guid RunId, string? DataId, Guid? Monitor
 // 本地归档只负责文件，不访问SQL；数据库离线时仍保留可重放的数据。
 internal static class DatabaseArchive
 {
+    private const int POINT_BUFFER_BYTES = 65536;
     private static readonly object Gate = new();
     private static volatile bool _active;
     private static string _user = "未登录";
@@ -33,7 +34,12 @@ internal static class DatabaseArchive
 
     internal static void Start(string user, ushort station)
     {
-        lock (Gate) { _user = user; _station = station; _active = true; }
+        lock (Gate)
+        {
+            _user = user;
+            _station = station;
+            _active = true;
+        }
     }
 
     internal static void RecordOperation(DateTimeOffset at, string page, string message)
@@ -45,12 +51,20 @@ internal static class DatabaseArchive
             if (!_active) return;
             try
             {
-                string folder = Path.Combine(Root, "operations"); Directory.CreateDirectory(folder);
-                var item = new DatabaseOperation(Guid.NewGuid(), at.ToUniversalTime(), _user, _station, _runId, page, message);
-                File.AppendAllText(Path.Combine(folder, at.ToUniversalTime().ToString("yyyyMMdd-HH", CultureInfo.InvariantCulture) + ".jsonl"),
-                    JsonSerializer.Serialize(item) + "\n", new UTF8Encoding(false));
+                // 按 UTC 小时分文件。每条操作占一行，补传按已确认的行数继续读取。
+                string folder = Path.Combine(Root, "operations");
+                Directory.CreateDirectory(folder);
+                DateTimeOffset utc_time = at.ToUniversalTime();
+                string file_name = utc_time.ToString("yyyyMMdd-HH", CultureInfo.InvariantCulture) + ".jsonl";
+                string path = Path.Combine(folder, file_name);
+                var item = new DatabaseOperation(Guid.NewGuid(), utc_time, _user, _station, _runId, page, message);
+                string line = JsonSerializer.Serialize(item) + "\n";
+                File.AppendAllText(path, line, new UTF8Encoding(false));
             }
-            catch (Exception ex) { ReportError(ex); }
+            catch (Exception ex)
+            {
+                ReportError(ex);
+            }
         }
     }
 
@@ -61,37 +75,84 @@ internal static class DatabaseArchive
         string? temporary = null;
         try
         {
-            string folder = Path.Combine(Root, "waves"); Directory.CreateDirectory(folder);
+            string folder = Path.Combine(Root, "waves");
+            Directory.CreateDirectory(folder);
             temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-            {
-                var buffer = new byte[65536];
-                for (int offset = 0; offset < points.Length;)
-                {
-                    int count = Math.Min(buffer.Length / sizeof(double), points.Length - offset);
-                    Buffer.BlockCopy(points, offset * sizeof(double), buffer, 0, count * sizeof(double));
-                    await stream.WriteAsync(buffer.AsMemory(0, count * sizeof(double)), token).ConfigureAwait(false);
-                    offset += count;
-                }
-            }
-            string id;
+            await WritePointFileAsync(temporary, points, token).ConfigureAwait(false);
+
+            string content_id;
             await using (var stream = File.OpenRead(temporary))
-                id = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
-            // 各站可连同一数据库：本机来源也进入编号，避免两台电脑同时重放同一批点位。
+            {
+                byte[] digest = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
+                content_id = Convert.ToHexString(digest);
+            }
+
+            // 归档来源和点位内容共同决定编号。同一来源重复下发时保留首次归档时间。
             string source = Environment.MachineName + "|" + IdentityRoot;
-            id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source + "|" + id)));
+            byte[] identity = Encoding.UTF8.GetBytes(source + "|" + content_id);
+            string id = Convert.ToHexString(SHA256.HashData(identity));
             string target = Path.Combine(folder, id + ".bin");
-            if (!File.Exists(target)) File.Move(temporary, target);
-            else File.Delete(temporary);
+            if (File.Exists(target))
+            {
+                File.Delete(temporary);
+            }
+            else
+            {
+                File.Move(temporary, target);
+            }
             temporary = null;
-            if (File.Exists(Path.Combine(folder, id + ".json"))) return id;
-            await SaveJsonAsync(Path.Combine(folder, id + ".json"),
-                new DatabaseWaveData(id, name, points.Length, WaveTrajectoryFile.SampleTime, DateTimeOffset.UtcNow), token).ConfigureAwait(false);
+
+            // 后台扫描 JSON 开始补传，因此要先保存完整的二进制点位文件。
+            string metadata_path = Path.Combine(folder, id + ".json");
+            if (!File.Exists(metadata_path))
+            {
+                var metadata = new DatabaseWaveData(id, name, points.Length,
+                    WaveTrajectoryFile.SampleTime, DateTimeOffset.UtcNow);
+                await SaveJsonAsync(metadata_path, metadata, token).ConfigureAwait(false);
+            }
             return id;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception ex) { ReportError(ex); return null; }
-        finally { if (temporary is not null) { try { File.Delete(temporary); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Debug.WriteLine(ex); } } }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex);
+            return null;
+        }
+        finally
+        {
+            if (temporary is not null)
+            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex);
+                }
+            }
+        }
+    }
+
+    private static async Task WritePointFileAsync(string path, double[] points, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, POINT_BUFFER_BYTES, useAsync: true);
+        var buffer = new byte[POINT_BUFFER_BYTES];
+        int points_per_buffer = buffer.Length / sizeof(double);
+        int offset = 0;
+        while (offset < points.Length)
+        {
+            // offset 按点计数，BlockCopy 的起始位置和长度都按字节计算。
+            int count = Math.Min(points_per_buffer, points.Length - offset);
+            int byte_count = count * sizeof(double);
+            Buffer.BlockCopy(points, offset * sizeof(double), buffer, 0, byte_count);
+            await stream.WriteAsync(buffer.AsMemory(0, byte_count), token).ConfigureAwait(false);
+            offset += count;
+        }
     }
 
     internal static DatabaseWaveRun? BeginRun(string? dataId, Guid? monitorId, ushort station, uint sequence)
@@ -107,7 +168,11 @@ internal static class DatabaseArchive
                 _runId = run.RunId;
                 return run;
             }
-            catch (Exception ex) { ReportError(ex); return null; }
+            catch (Exception ex)
+            {
+                ReportError(ex);
+                return null;
+            }
         }
     }
 
@@ -116,9 +181,23 @@ internal static class DatabaseArchive
         if (run is null) return;
         lock (Gate)
         {
-            try { SaveJsonAsync(RunPath(run.RunId), run with { EndedAt = DateTimeOffset.UtcNow, Status = status, Error = error }, CancellationToken.None).GetAwaiter().GetResult(); }
-            catch (Exception ex) { ReportError(ex); }
-            finally { if (_runId == run.RunId) _runId = null; }
+            try
+            {
+                var completed = run with { EndedAt = DateTimeOffset.UtcNow, Status = status, Error = error };
+                SaveJsonAsync(RunPath(run.RunId), completed, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                ReportError(ex);
+            }
+            finally
+            {
+                // 旧任务结束时不能清除新任务的日志关联。
+                if (_runId == run.RunId)
+                {
+                    _runId = null;
+                }
+            }
         }
     }
 
@@ -126,18 +205,43 @@ internal static class DatabaseArchive
     {
         if (run is null) return null;
         var linked = run with { MonitorRunId = monitorId };
-        try { SaveJsonAsync(RunPath(run.RunId), linked, CancellationToken.None).GetAwaiter().GetResult(); }
-        catch (Exception ex) { ReportError(ex); }
+        try
+        {
+            SaveJsonAsync(RunPath(run.RunId), linked, CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex);
+        }
         return linked;
     }
 
-    internal static Guid? CurrentRunId { get { lock (Gate) return _runId; } }
+    internal static Guid? CurrentRunId
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _runId;
+            }
+        }
+    }
+
     internal static IReadOnlyList<DatabaseOperation> ReadOperations(string path, int offset, int count)
     {
         lock (Gate)
         {
-            return File.ReadLines(path).Skip(offset).Take(count)
-                .Select(line => JsonSerializer.Deserialize<DatabaseOperation>(line) ?? throw new InvalidDataException("日志归档为空。")).ToArray();
+            var items = new List<DatabaseOperation>();
+            foreach (string line in File.ReadLines(path).Skip(offset).Take(count))
+            {
+                var item = JsonSerializer.Deserialize<DatabaseOperation>(line);
+                if (item is null)
+                {
+                    throw new InvalidDataException("日志归档为空。");
+                }
+                items.Add(item);
+            }
+            return items.ToArray();
         }
     }
     private static string RunPath(Guid id) => Path.Combine(Root, "runs", id.ToString("N") + ".json");
@@ -150,7 +254,10 @@ internal static class DatabaseArchive
             await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(value), token).ConfigureAwait(false);
             File.Move(temporary, path, true);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
     }
     private static void ReportError(Exception ex)
     {
