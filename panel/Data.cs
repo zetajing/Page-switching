@@ -1,14 +1,19 @@
 using System.ComponentModel;
+using System.Data;
 using System.Text;
+using System.Text.Json;
 
 namespace Page_switching.panel;
 
 public partial class Data : UserControl
 {
-    private readonly System.Data.DataTable sessionGridRows = new();
-    private readonly System.Data.DataTable sampleGridRows = new();
+    private const int DEFAULT_HISTORY_DAYS = 30;
+    private const int TABLE_SAMPLE_LIMIT = 2000;
+
+    private readonly DataTable sessionGridRows = new();
+    private readonly DataTable sampleGridRows = new();
     private WaveDataWorkspace? _workspace;
-    private readonly Dictionary<System.Data.DataRow, WaveCaptureManifest> _sessionManifests = new();
+    private readonly Dictionary<DataRow, WaveCaptureManifest> _sessionManifests = new();
     internal event Action<WaveCaptureManifest, int?>? AnalysisRequested;
     internal event EventHandler? DatabaseRequested;
 
@@ -20,7 +25,7 @@ public partial class Data : UserControl
         InitializeTables();
         if (LicenseManager.UsageMode == LicenseUsageMode.Designtime) return;
         _workspace = WaveDataWorkspace.Shared;
-        fromDate.Value = DateTime.Today.AddDays(-30);
+        fromDate.Value = DateTime.Today.AddDays(-DEFAULT_HISTORY_DAYS);
         toDate.Value = DateTime.Today;
         channelPicker.Items.Add("全部");
         for (var channel = 1; channel <= 6; channel++) channelPicker.Items.Add($"CH{channel}");
@@ -79,44 +84,60 @@ public partial class Data : UserControl
     private void RefreshSessions()
     {
         if (_workspace is null) return;
-        var selectedId = SelectedManifest()?.SessionId;
+        // 表格刷新会重建所有行。记住完整任务编号，不能用界面显示的前八位恢复选择。
+        Guid? selected_id = SelectedManifest()?.SessionId;
+        DataRow? selected_row = null;
         sessionGridRows.Rows.Clear();
         _sessionManifests.Clear();
         sampleGridRows.Rows.Clear();
         preview.ClearSamples();
-        var channel = SelectedChannel();
+
+        DateTime first_day = (fromDate.Value ?? DateTime.Today).Date;
+        DateTime last_day = (toDate.Value ?? DateTime.Today).Date;
+        int? channel = SelectedChannel();
         foreach (var manifest in _workspace.ListSessions())
         {
-            if (manifest.StartedAt.LocalDateTime.Date < (fromDate.Value ?? DateTime.Today).Date ||
-                manifest.StartedAt.LocalDateTime.Date > (toDate.Value ?? DateTime.Today).Date ||
-                (channel.HasValue && !manifest.Channels.Contains(channel.Value)))
+            DateTime started_at = manifest.StartedAt.LocalDateTime;
+            if (started_at.Date < first_day || started_at.Date > last_day)
+            {
                 continue;
-            var index = sessionGridRows.Rows.Add(manifest.SessionId.ToString("N")[..8],
-                manifest.StartedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
-                string.Join(", ", manifest.Channels.Select(x => $"CH{x}")),
-                manifest.SampleCount.ToString("N0"), manifest.SyncStatus);
-            _sessionManifests[index] = manifest;
+            }
 
+            if (channel.HasValue && !manifest.Channels.Contains(channel.Value))
+            {
+                continue;
+            }
+
+            string short_id = manifest.SessionId.ToString("N")[..8];
+            string channels = string.Join(", ", manifest.Channels.Select(number => $"CH{number}"));
+            DataRow row = sessionGridRows.Rows.Add(short_id, started_at.ToString("yyyy-MM-dd HH:mm:ss"),
+                channels, manifest.SampleCount.ToString("N0"), manifest.SyncStatus);
+            _sessionManifests[row] = manifest;
+            if (selected_row is null && manifest.SessionId == selected_id)
+            {
+                selected_row = row;
+            }
         }
-        // 先刷新所有行，再按原任务 ID 恢复选中；AntdUI 不自动监听 DataTable 增删。
+
+        // AntdUI 不自动监听 DataTable 增删。原任务被筛掉时选中第一行。
         sessionGrid.Refresh();
         sampleGrid.Refresh();
         status.Text = $"找到 {sessionGridRows.Rows.Count} 个采集任务。";
         if (sessionGridRows.Rows.Count > 0)
         {
-            var selectedRow = _sessionManifests.FirstOrDefault(pair => pair.Value.SessionId == selectedId).Key
-                ?? sessionGridRows.Rows[0];
-            sessionGrid.SetSelected(selectedRow, true);
+            selected_row ??= sessionGridRows.Rows[0];
+            sessionGrid.SetSelected(selected_row, true);
         }
         ShowSelectedSession();
     }
 
     private WaveCaptureManifest? SelectedManifest()
     {
-        var row = sessionGrid.SelectedsReal().OfType<System.Data.DataRow>().FirstOrDefault();
+        var row = sessionGrid.SelectedsReal().OfType<DataRow>().FirstOrDefault();
         return row is not null && _sessionManifests.TryGetValue(row, out var manifest) ? manifest : null;
     }
 
+    // 第 0 项为“全部”，其余下标恰好就是通道号。
     private int? SelectedChannel() => channelPicker.SelectedIndex > 0 ? channelPicker.SelectedIndex : null;
 
     private void ShowSelectedSession()
@@ -125,22 +146,28 @@ public partial class Data : UserControl
         sampleGridRows.Rows.Clear();
         preview.ClearSamples();
         var manifest = SelectedManifest();
-        if (manifest is null) { sampleGrid.Refresh(); return; }
+        if (manifest is null)
+        {
+            sampleGrid.Refresh();
+            return;
+        }
+
         try
         {
-            var samples = _workspace.ReadSamples(manifest, SelectedChannel(), 2000);
+            // 表格从文件开头读取；曲线另外读取单个通道最近的样本。
+            int? channel = SelectedChannel();
+            var samples = _workspace.ReadSamples(manifest, channel, TABLE_SAMPLE_LIMIT);
             foreach (var sample in samples)
-                sampleGridRows.Rows.Add(sample.Timestamp.LocalDateTime.ToString("HH:mm:ss.fff"),
-                    $"CH{sample.Channel}", sample.RawCount?.ToString() ?? "—",
-                    sample.CalibratedValue?.ToString("0.####") ?? "未标定");
+            {
+                string timestamp = sample.Timestamp.LocalDateTime.ToString("HH:mm:ss.fff");
+                string raw_count = sample.RawCount?.ToString() ?? "—";
+                string water_level = sample.CalibratedValue?.ToString("0.####") ?? "未标定";
+                sampleGridRows.Rows.Add(timestamp, $"CH{sample.Channel}", raw_count, water_level);
+            }
             sampleGrid.Refresh();
-            var previewChannel = SelectedChannel() ?? manifest.Channels.FirstOrDefault();
-            var recent = _workspace.ReadRecentSamples(manifest, previewChannel > 0 ? previewChannel : null);
-            var chart = recent.Select(x => x.CalibratedValue ?? x.RawCount ?? 0)
-                .ToList();
-            preview.UnitText = recent.Any(x => x.CalibratedValue.HasValue) ? "mm" : "count";
-            preview.SetSamples(chart, manifest.SampleRateHz > 0 ? 1.0 / manifest.SampleRateHz : 1);
-            status.Text = $"任务 {manifest.SessionId:N}：{manifest.SampleCount:N0} 点；表格显示前 2,000 点。文件：{manifest.CsvPath}";
+            ShowRecentSamples(_workspace, manifest, SelectedChannel());
+            status.Text = $"任务 {manifest.SessionId:N}：{manifest.SampleCount:N0} 点；"
+                + $"表格显示前 {TABLE_SAMPLE_LIMIT:N0} 点。文件：{manifest.CsvPath}";
             if (!string.IsNullOrWhiteSpace(manifest.SyncError))
                 status.Text += "；数据库：" + manifest.SyncError;
         }
@@ -148,6 +175,32 @@ public partial class Data : UserControl
         {
             status.Text = "读取采集记录失败：" + ex.Message;
         }
+    }
+
+    private void ShowRecentSamples(WaveDataWorkspace workspace, WaveCaptureManifest manifest, int? channel)
+    {
+        // 选择“全部”时，沿用任务中的第一个通道，避免把不同通道连成一条曲线。
+        int preview_channel = channel ?? manifest.Channels.FirstOrDefault();
+        var recent = workspace.ReadRecentSamples(manifest, preview_channel > 0 ? preview_channel : null);
+        var chart = new List<double>(recent.Count);
+        bool has_calibration = false;
+        foreach (var sample in recent)
+        {
+            if (sample.CalibratedValue.HasValue)
+            {
+                chart.Add(sample.CalibratedValue.Value);
+                has_calibration = true;
+            }
+            else
+            {
+                // 沿用原预览规则：两项都缺失时绘制 0，不修改原文件。
+                chart.Add(sample.RawCount ?? 0);
+            }
+        }
+
+        double interval_seconds = manifest.SampleRateHz > 0 ? 1.0 / manifest.SampleRateHz : 1;
+        preview.UnitText = has_calibration ? "mm" : "count";
+        preview.SetSamples(chart, interval_seconds);
     }
 
     private void ImportLegacy()
@@ -184,29 +237,47 @@ public partial class Data : UserControl
         try
         {
             // 按通道导出会新建文件，必须先阻止覆盖原始采集文件。
-            if (string.Equals(Path.GetFullPath(manifest.CsvPath), Path.GetFullPath(dialog.FileName),
-                    StringComparison.OrdinalIgnoreCase))
+            string source_path = Path.GetFullPath(manifest.CsvPath);
+            string export_path = Path.GetFullPath(dialog.FileName);
+            if (string.Equals(source_path, export_path, StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidOperationException("导出位置不能是原始采集文件，请选择其他文件名。");
+            }
+
             _workspace?.FlushActiveSession();
-            var channel = SelectedChannel();
-            if (!channel.HasValue)
-                File.Copy(manifest.CsvPath, dialog.FileName, true);
+            int? channel = SelectedChannel();
+            if (channel.HasValue)
+            {
+                ExportChannelCsv(manifest.CsvPath, dialog.FileName, channel.Value);
+            }
             else
             {
-                using var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
-                writer.WriteLine("Timestamp,Channel,RawCount,CalibratedValue,CalibrationVersion");
-                foreach (var line in File.ReadLines(manifest.CsvPath).Skip(1))
-                {
-                    var fields = line.Split(',');
-                    if (fields.Length >= 2 && fields[1] == channel.Value.ToString())
-                        writer.WriteLine(line);
-                }
+                File.Copy(manifest.CsvPath, dialog.FileName, true);
             }
-            File.WriteAllText(dialog.FileName + ".session.json", System.Text.Json.JsonSerializer.Serialize(manifest,
-                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
+            // 附带原任务信息，即使只导出一个通道也保留原始任务编号及通道列表。
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            string json = JsonSerializer.Serialize(manifest, options);
+            File.WriteAllText(dialog.FileName + ".session.json", json);
             status.Text = "已导出：" + dialog.FileName + "；会话信息已保存在同名.session.json。";
         }
         catch (Exception ex) { status.Text = "导出失败：" + ex.Message; }
+    }
+
+    private static void ExportChannelCsv(string source_path, string export_path, int channel)
+    {
+        // 逐行筛选原文件，导出范围不受表格显示上限影响。
+        string channel_text = channel.ToString();
+        using var writer = new StreamWriter(export_path, false, new UTF8Encoding(true));
+        writer.WriteLine("Timestamp,Channel,RawCount,CalibratedValue,CalibrationVersion");
+        foreach (string line in File.ReadLines(source_path).Skip(1))
+        {
+            string[] fields = line.Split(',');
+            if (fields.Length >= 2 && fields[1] == channel_text)
+            {
+                writer.WriteLine(line);
+            }
+        }
     }
 
     private async Task SyncAsync()
@@ -216,11 +287,18 @@ public partial class Data : UserControl
         try
         {
             await _workspace.SynchronizeSessionsAsync();
+            if (IsDisposed) return;
             RefreshSessions();
             status.Text = DatabaseSyncService.Shared.Status;
         }
-        catch (Exception ex) { status.Text = "数据库同步失败，本地文件已保留：" + ex.Message; }
-        finally { syncButton.Enabled = true; }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) status.Text = "数据库同步失败，本地文件已保留：" + ex.Message;
+        }
+        finally
+        {
+            if (!IsDisposed) syncButton.Enabled = true;
+        }
     }
 
     private async Task ExportLegacyAsync()
@@ -239,7 +317,14 @@ public partial class Data : UserControl
             if (!IsDisposed) status.Text = "已导出旧格式：" + dialog.FileName + "；标定值单位保持不变，未转换单位。";
             OperationJournal.Record("数据管理", "旧格式导出：" + dialog.FileName);
         }
-        catch (Exception ex) { if (!IsDisposed) status.Text = "旧格式导出失败：" + ex.Message; OperationJournal.Record("数据管理", ex.Message); }
-        finally { if (!IsDisposed) legacyExportButton.Enabled = true; }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) status.Text = "旧格式导出失败：" + ex.Message;
+            OperationJournal.Record("数据管理", ex.Message);
+        }
+        finally
+        {
+            if (!IsDisposed) legacyExportButton.Enabled = true;
+        }
     }
 }

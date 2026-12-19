@@ -1,12 +1,23 @@
+using System.Data;
+
 namespace Page_switching.panel
 {
 
     public partial class WaveBatchCalibrationPage : UserControl
     {
-        private readonly System.Data.DataTable pointsRows = new();
+        private readonly DataTable pointsRows = new();
         private readonly AntdUI.Checkbox[] _channelChecks;
-        // 这里只选择文件标定通道，不启用未确认的设备采集协议。
-        private IEnumerable<int> SelectedChannels => Enumerable.Range(0, 6).Where(index => _channelChecks[index].Checked);
+        // 返回实际通道号 1～6。第 0 列是共同水位，通道号恰好对应各自的原始计数列。
+        private IEnumerable<int> GetSelectedChannels()
+        {
+            for (int i = 0; i < _channelChecks.Length; i++)
+            {
+                if (_channelChecks[i].Checked)
+                {
+                    yield return i + 1;
+                }
+            }
+        }
 
         public WaveBatchCalibrationPage()
         {
@@ -44,14 +55,14 @@ namespace Page_switching.panel
         // 新行仍保留七列：共同水位加六个文件标定通道。
         private void AddPoint()
         {
-            var row = pointsRows.Rows.Add(new object[7]);
+            var row = pointsRows.Rows.Add(new object[pointsRows.Columns.Count]);
             FillRaw(row);
             OperationJournal.Record("批量标定", "添加共同水位标定点。");
         }
 
         private void ReadSelectedPoint()
         {
-            var row = points.SelectedsReal().OfType<System.Data.DataRow>().FirstOrDefault();
+            var row = points.SelectedsReal().OfType<DataRow>().FirstOrDefault();
             if (row is not null) FillRaw(row);
             OperationJournal.Record("批量标定", "读取最近收到的真实通道原始值。");
         }
@@ -59,18 +70,25 @@ namespace Page_switching.panel
         private void RemoveSelectedPoints()
         {
             // 先取出选择结果，再删除行，避免遍历过程中修改同一集合。
-            foreach (var row in points.SelectedsReal().OfType<System.Data.DataRow>().ToArray())
+            var selected_rows = points.SelectedsReal().OfType<DataRow>().ToArray();
+            foreach (var row in selected_rows)
+            {
                 pointsRows.Rows.Remove(row);
+            }
             points.Refresh();
             OperationJournal.Record("批量标定", "删除所选标定点。");
         }
 
-        private void FillRaw(System.Data.DataRow row)
+        private void FillRaw(DataRow row)
         {
-            foreach (var item in SelectedChannels)
+            foreach (int channel in GetSelectedChannels())
             {
-                var raw = WaveDataWorkspace.Shared.GetLatestRaw(item + 1);
-                if (raw.HasValue) row[item + 1] = raw.Value;
+                // 只读取本通道缓存。没有真实计数时保留手工录入的值，不能借用 CH1。
+                int? raw_count = WaveDataWorkspace.Shared.GetLatestRaw(channel);
+                if (raw_count.HasValue)
+                {
+                    row[channel] = raw_count.Value;
+                }
             }
             points.Refresh();
             status.Text = "已填入收到过的原始值。CH2–6协议待验证，缺少真实值的通道需手工录入；共同水位单位为mm。";
@@ -83,29 +101,54 @@ namespace Page_switching.panel
                 points.EditModeClose();
                 var workspace = WaveDataWorkspace.Shared;
                 var profiles = new List<WaveCalibrationProfile>();
-                foreach (var item in SelectedChannels)
-                {
-                    var profile = workspace.GetCalibration(item + 1);
-                    profile.Points = [];
-                    foreach (System.Data.DataRow row in pointsRows.Rows)
-                    {
 
-                        try
-                        {
-                            profile.Points.Add(new WaveCalibrationPoint(WaveSeriesFile.Number(Convert.ToString(row[item + 1]) ?? ""),
-                                WaveSeriesFile.Number(Convert.ToString(row[0]) ?? "")));
-                        }
-                        catch (Exception ex) { throw new InvalidOperationException($"第{pointsRows.Rows.IndexOf(row) + 1}行CH{item + 1}：{ex.Message}", ex); }
-                    }
+                // 先计算全部选中通道的副本，任一通道输入无效时都不会写入标定文件。
+                foreach (int channel in GetSelectedChannels())
+                {
+                    var profile = workspace.GetCalibration(channel);
+                    profile.Points = ReadChannelPoints(channel);
                     profile.Fit();
                     profiles.Add(profile);
                 }
+
                 workspace.SaveBatchCalibration(profiles);
-                status.Text = "批量标定已保存：" + string.Join("、", profiles.Select(x => $"CH{x.Channel} k={x.Slope:0.######} b={x.Intercept:0.######}"));
+
+                var results = new List<string>();
+                foreach (var profile in profiles)
+                {
+                    results.Add($"CH{profile.Channel} k={profile.Slope:0.######} b={profile.Intercept:0.######}");
+                }
+                status.Text = "批量标定已保存：" + string.Join("、", results);
                 OperationJournal.Record("批量标定", status.Text);
                 CalibrationSaved?.Invoke(this, EventArgs.Empty);
             }
-            catch (Exception ex) { status.Text = "批量标定失败：" + ex.Message; OperationJournal.Record("批量标定", status.Text); }
+            catch (Exception ex)
+            {
+                status.Text = "批量标定失败：" + ex.Message;
+                OperationJournal.Record("批量标定", status.Text);
+            }
+        }
+
+        private List<WaveCalibrationPoint> ReadChannelPoints(int channel)
+        {
+            var channel_points = new List<WaveCalibrationPoint>();
+            for (int i = 0; i < pointsRows.Rows.Count; i++)
+            {
+                DataRow row = pointsRows.Rows[i];
+                try
+                {
+                    string raw_text = Convert.ToString(row[channel]) ?? "";
+                    double raw_count = WaveSeriesFile.Number(raw_text);
+                    string level_text = Convert.ToString(row[0]) ?? "";
+                    double level_mm = WaveSeriesFile.Number(level_text);
+                    channel_points.Add(new WaveCalibrationPoint(raw_count, level_mm));
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException($"第{i + 1}行CH{channel}：{ex.Message}", ex);
+                }
+            }
+            return channel_points;
         }
     }
 }
