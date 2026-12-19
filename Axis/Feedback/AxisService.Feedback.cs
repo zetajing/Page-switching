@@ -5,6 +5,9 @@ namespace Page_switching;
 // 手动页反馈读取：读取并校验整帧，更新四轴快照；不申请控制权，不写操作命令。
 public sealed partial class AxisService
 {
+    private const int MANUAL_DIAGNOSTICS_TIMEOUT_MS = 250;
+    private const int MANUAL_DIAGNOSTICS_RETRY_MS = 5000;
+
     // 与手动反馈读取共用 ADS 门锁，基线只确认当前连接的 PLC 心跳。
     private AdsClient? _manualFeedbackClient;
     private uint? _lastManualHeartbeat;
@@ -13,7 +16,7 @@ public sealed partial class AxisService
     private long _nextManualDiagnosticsRead;
     private string? _manualDiagnosticsError;
 
-    // 读取四根轴的当前位置、速度和状态，供手动页面刷新显示。
+    /// <summary>一次读取四轴基础反馈，确认心跳后补充可用的手动诊断，并更新各轴缓存。</summary>
     public async Task<IReadOnlyList<AxisSnapshot>> ReadSnapshotAsync(CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
@@ -22,34 +25,34 @@ public sealed partial class AxisService
         try
         {
             var client = GetConnectedClient();
-            IReadOnlyList<AxisSnapshot> snapshots;
             if (client is null)
             {
                 ResetManualHeartbeat();
-                snapshots = CreateUnavailableSnapshots("ADS 未连接");
+                return PublishUnavailableFeedback("ADS 未连接");
             }
-            else
+
+            // 四轴共用一次基础读取，先核对整帧布局，再判断是否收到当前连接的新心跳。
+            var frame = await client.ReadAnyAsync<PlcMachineMonitor>(
+                _options.SnapshotSymbol, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var snapshots = frame.ToAxisSnapshots();
+            string? feedback_error = CheckManualHeartbeat(client, frame.Heartbeat);
+            if (feedback_error is not null)
             {
-                // 四轴一次整帧读取，ToAxisSnapshots 校验布局后再转换实际反馈。
-                var frame = await client.ReadAnyAsync<PlcMachineMonitor>(
-                    _options.SnapshotSymbol, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var axisFeedback = frame.ToAxisSnapshots();
-                var feedbackError = CheckManualHeartbeat(client, frame.Heartbeat);
-                if (feedbackError is not null)
-                {
-                    snapshots = CreateUnavailableSnapshots(feedbackError);
-                    SetFeedbackError(feedbackError);
-                }
-                else
-                {
-                    await ReadManualDiagnosticsAsync(client, frame.Heartbeat, axisFeedback, cancellationToken)
-                        .ConfigureAwait(false);
-                    foreach (var axis in axisFeedback)
-                        axis.FeedbackValidUntilTick = _manualHeartbeatChangedTick + PlcMachineMonitor.FeedbackStaleMilliseconds;
-                    snapshots = axisFeedback;
-                    SetFeedbackError(null);
-                }
+                SetFeedbackError(feedback_error);
+                return PublishUnavailableFeedback(feedback_error);
             }
+
+            await ReadManualDiagnosticsAsync(client, frame.Heartbeat, snapshots, cancellationToken)
+                .ConfigureAwait(false);
+
+            // 重复读到同一帧不能延长有效期，四根轴都从最近一次心跳变化开始计时。
+            long valid_until = _manualHeartbeatChangedTick + PlcMachineMonitor.FeedbackStaleMilliseconds;
+            foreach (var axis in snapshots)
+            {
+                axis.FeedbackValidUntilTick = valid_until;
+            }
+
+            SetFeedbackError(null);
             UpdateAxisSnapshots(snapshots);
             return snapshots;
         }
@@ -58,9 +61,7 @@ public sealed partial class AxisService
             ResetManualHeartbeat();
             SetFeedbackError($"读取 {_options.SnapshotSymbol} 失败：{AdsDiagnostics.DescribeException(ex)}", ex);
 
-            var snapshots = CreateUnavailableSnapshots("读取失败");
-            UpdateAxisSnapshots(snapshots);
-            return snapshots;
+            return PublishUnavailableFeedback("读取失败");
         }
         finally
         {
@@ -76,23 +77,30 @@ public sealed partial class AxisService
 
         // 扩展诊断只读一小帧，独立限制读取时间，避免拖慢控制站心跳和停止请求。
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(250);
+        timeout.CancelAfter(MANUAL_DIAGNOSTICS_TIMEOUT_MS);
         try
         {
             var frame = await client.ReadAnyAsync<PlcManualDiagnostics>(PlcManualDiagnostics.Symbol,
                 cancellationToken: timeout.Token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (frame.Version != PlcManualDiagnostics.LayoutVersion || frame.Size != PlcManualDiagnostics.ByteSize)
+            bool is_expected_version = frame.Version == PlcManualDiagnostics.LayoutVersion;
+            bool is_expected_size = frame.Size == PlcManualDiagnostics.ByteSize;
+            if (!is_expected_version || !is_expected_size)
+            {
                 throw new InvalidDataException($"手动诊断布局不匹配：{frame.Version}/{frame.Size}。");
+            }
+
             // 两次读取跨越 PLC 心跳更新时，本轮只显示基础反馈。
             if (frame.Heartbeat == heartbeat)
+            {
                 frame.Apply(axes);
+            }
             _manualDiagnosticsError = null;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             // 旧 PLC 可能没有该符号，隔一段时间重试，基础状态照常更新。
-            _nextManualDiagnosticsRead = Environment.TickCount64 + 5000;
+            _nextManualDiagnosticsRead = Environment.TickCount64 + MANUAL_DIAGNOSTICS_RETRY_MS;
             string error = timeout.IsCancellationRequested ? "读取超时" : AdsDiagnostics.DescribeException(ex);
             if (_manualDiagnosticsError != error)
             {
@@ -113,6 +121,7 @@ public sealed partial class AxisService
         long now = Environment.TickCount64;
         if (!_lastManualHeartbeat.HasValue)
         {
+            // 第一帧只建立基准。即使 ADS 读取成功，也要等待心跳发生变化。
             _manualHeartbeatChangedTick = now;
         }
         else if (_lastManualHeartbeat.Value != heartbeat)
@@ -123,8 +132,12 @@ public sealed partial class AxisService
         }
         _lastManualHeartbeat = heartbeat;
 
-        if (now - _manualHeartbeatChangedTick >= PlcMachineMonitor.FeedbackStaleMilliseconds)
+        long unchanged_ms = now - _manualHeartbeatChangedTick;
+        if (unchanged_ms >= PlcMachineMonitor.FeedbackStaleMilliseconds)
+        {
             return AxisSnapshot.FeedbackExpiredText;
+        }
+
         return _manualHeartbeatConfirmed ? null : "等待 PLC 心跳";
     }
 
@@ -150,16 +163,23 @@ public sealed partial class AxisService
         else OperationJournal.Record("手动反馈", "四轴反馈读取已恢复。");
     }
 
-    // 在未连接或读取失败时，生成四根轴的占位状态。
+    // 同时更新轴对象和本次返回值，避免界面沿用上次成功读取的位置。
+    private IReadOnlyList<AxisSnapshot> PublishUnavailableFeedback(string reason)
+    {
+        var snapshots = CreateUnavailableSnapshots(reason);
+        UpdateAxisSnapshots(snapshots);
+        return snapshots;
+    }
+
     private IReadOnlyList<AxisSnapshot> CreateUnavailableSnapshots(string status)
     {
-        return Enumerable.Range(1, 4)
-            .Select(index =>
-            {
-                var snapshot = new AxisSnapshot(index) { StatusText = status };
-                return snapshot;
-            })
-            .ToArray();
+        var snapshots = new AxisSnapshot[Axes.Count];
+        for (int i = 0; i < snapshots.Length; i++)
+        {
+            int axis_number = i + 1;
+            snapshots[i] = new AxisSnapshot(axis_number) { StatusText = status };
+        }
+        return snapshots;
     }
 
     // 仍然整帧读取四轴，再把各轴结果交给固定对象，避免逐轴增加 ADS 请求。

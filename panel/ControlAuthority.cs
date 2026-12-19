@@ -54,7 +54,9 @@ namespace Page_switching
             _connectionValue.ForeColor = snapshot.IsConnected ? UiPalette.Success : UiPalette.Warning;
             _stationValue.Text = _axisService?.ControlStationCode switch
             {
-                1 => "造波控制室", 2 => "拖车本地", 3 => "远程操作室",
+                1 => "造波控制室",
+                2 => "拖车本地",
+                3 => "远程操作室",
                 _ => "未配置本站身份（保存后重启生效）"
             };
             // 新配套 PLC 明确定义 1 中心、2 本地、3 远程，反馈是实际仲裁结果。
@@ -72,47 +74,77 @@ namespace Page_switching
         // 提示与按钮始终使用同一份当前授权反馈，历史操作结果只写入日志。
         private void ApplyAuthorityStatus()
         {
+            // 顶部监控和操作按钮来自不同的 ADS 连接。交接只看控制连接的授权反馈。
             var authority = _axisService?.AuthorityStatus;
-            var available = _axisService?.IsConnected == true && _axisService.ControlStationCode != 0
-                && authority?.IsFresh == true;
-            var locked = authority?.Locked != false;
-            var granted = authority?.Granted == true && authority.Owner == _axisService?.ControlStationCode;
-            _requestButton.Enabled = available && !locked && !_requestPending && !granted;
-            // 两种操作使用同一交接锁，持有站释放、非持有站申请。
-            _releaseButton.Enabled = available && !locked && !_requestPending && granted;
-            if (available)
+            bool is_connected = _axisService?.IsConnected == true;
+            bool has_station = _axisService is not null && _axisService.ControlStationCode != 0;
+            bool has_valid_feedback = is_connected && has_station && authority?.IsFresh == true;
+            bool is_locked = authority?.Locked != false;
+            bool is_owner = authority?.Granted == true && authority.Owner == _axisService?.ControlStationCode;
+
+            // 同一次只能申请或释放，等待应答时两个按钮都不允许重复点击。
+            bool can_change = has_valid_feedback && !is_locked && !_requestPending;
+            _requestButton.Enabled = can_change && !is_owner;
+            _releaseButton.Enabled = can_change && is_owner;
+
+            if (_axisService is null)
             {
-                _ownerValue.Text = Auto.FormatControlOwner(authority!.Owner);
-                if (locked)
-                    _safetyValue.Text = "忙碌中，暂不能交接";
-                else if (granted)
-                    _safetyValue.Text = "本站已授权，可释放";
-                else if (authority.Owner == 0)
-                    _safetyValue.Text = "未分配，可申请";
-                else
-                    _safetyValue.Text = "可按站点优先级申请";
-                // 故障提示不再改变控制权规则；运动许可仍由 PLC 的轴控制检查。
-                if (authority.FeedbackInvalid) _safetyValue.Text += "；I/O 无效，禁止运动";
-                _safetyValue.ForeColor = granted && !locked && !authority.FeedbackInvalid ? UiPalette.Success : UiPalette.Warning;
+                return;
             }
-            else if (_axisService?.ControlStationCode == 0)
+
+            if (!has_station)
             {
                 _safetyValue.Text = "请配置本站身份并重启；本站身份不等于 PLC 已授权";
                 _safetyValue.ForeColor = UiPalette.Warning;
+                return;
             }
-            else if (_axisService is not null)
+
+            if (!has_valid_feedback || authority is null)
             {
-                // 监控连接与控制连接独立；授权反馈失效时不能沿用旧的成功提示或绿色。
-                _safetyValue.Text = !_axisService.IsConnected ? "控制 ADS 未连接"
+                _safetyValue.Text = !is_connected ? "控制 ADS 未连接"
                     : authority?.Error ?? "控制权反馈已过期，等待 PLC 最新反馈";
                 _safetyValue.ForeColor = UiPalette.Warning;
+                return;
             }
+
+            _ownerValue.Text = Auto.FormatControlOwner(authority.Owner);
+            if (is_locked)
+            {
+                _safetyValue.Text = "忙碌中，暂不能交接";
+            }
+            else if (is_owner)
+            {
+                _safetyValue.Text = "本站已授权，可释放";
+            }
+            else if (authority.Owner == 0)
+            {
+                _safetyValue.Text = "未分配，可申请";
+            }
+            else
+            {
+                _safetyValue.Text = "可按站点优先级申请";
+            }
+
+            // I/O 无效只追加提示，交接锁和运动许可仍由 PLC 分别判断。
+            if (authority.FeedbackInvalid)
+            {
+                _safetyValue.Text += "；I/O 无效，禁止运动";
+            }
+            bool show_success = is_owner && !is_locked && !authority.FeedbackInvalid;
+            _safetyValue.ForeColor = show_success ? UiPalette.Success : UiPalette.Warning;
         }
 
-        // 请求发送成功后继续等同序号 PLC 应答，不在本地直接修改控制端。
-        private async void RequestButton_Click(object? sender, EventArgs e) => await ChangeAuthorityAsync(false);
-        private async void ReleaseButton_Click(object? sender, EventArgs e) => await ChangeAuthorityAsync(true);
+        private async void RequestButton_Click(object? sender, EventArgs e)
+        {
+            await ChangeAuthorityAsync(release: false);
+        }
 
+        private async void ReleaseButton_Click(object? sender, EventArgs e)
+        {
+            await ChangeAuthorityAsync(release: true);
+        }
+
+        // 服务等待同序号的 PLC 应答，页面不自行修改控制端。
         private async Task ChangeAuthorityAsync(bool release)
         {
             if (_axisService is null || _requestPending) return;
@@ -124,7 +156,11 @@ namespace Page_switching
                 await _axisService.ChangeControlAuthorityAsync(release, _requestsCancellation.Token);
                 OperationJournal.Record("控制权", release ? "PLC 已确认释放控制权" : "PLC 已确认本站取得控制权");
             }
-            catch (OperationCanceledException) when (_requestsCancellation.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (_requestsCancellation.IsCancellationRequested)
+            {
+                // 关闭窗口只取消等待，已经交给 PLC 的请求不能自动重发。
+                return;
+            }
             catch (Exception ex)
             {
                 OperationJournal.Record("控制权", "操作未成功：" + ex.Message);
@@ -148,13 +184,12 @@ namespace Page_switching
 
         private void RefreshButton_Click(object? sender, EventArgs e)
         {
-          
-            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime) return;
 
+            // 刷新不要求持有控制权，由主窗体发起监控读取。
             RefreshRequested?.Invoke(this, EventArgs.Empty);
         }
 
-        // 不要求持有控制权；只提出页面请求，由主窗体通过统一入口切换。
         internal event EventHandler? RefreshRequested;
     }
 }
