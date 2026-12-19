@@ -10,16 +10,28 @@ internal static class AdsDiagnostics
         if (exception is AggregateException aggregate)
         {
             // 提交和撤销可能同时失败，两个原因都要显示，不能只保留其中一个。
-            return string.Join("；", aggregate.InnerExceptions.Select(DescribeException));
+            var messages = new List<string>();
+            foreach (Exception failure in aggregate.InnerExceptions)
+            {
+                messages.Add(DescribeException(failure));
+            }
+
+            return string.Join("；", messages);
         }
 
         string message = $"{exception.GetType().Name}：{exception.Message}";
-        if (exception.InnerException is not null)
+        if (exception.InnerException is null)
         {
-            string cause = DescribeException(exception.InnerException);
-            if (!message.Contains(cause, StringComparison.Ordinal))
-                message += " → " + cause;
+            return message;
         }
+
+        // 部分上层异常已带有完整原因，避免在界面重复显示相同的错误。
+        string cause = DescribeException(exception.InnerException);
+        if (!message.Contains(cause, StringComparison.Ordinal))
+        {
+            message += " → " + cause;
+        }
+
         return message;
     }
 
@@ -27,8 +39,9 @@ internal static class AdsDiagnostics
     internal static void RecordException(string operation, Exception exception)
     {
         Debug.WriteLine(operation + "：" + exception);
-        foreach (var line in exception.ToString().Split(
-                     new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        char[] separators = { '\r', '\n' };
+        string[] lines = exception.ToString().Split(separators, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string line in lines)
         {
             OperationJournal.Record("ADS 诊断", operation + "：" + line.Trim());
         }
