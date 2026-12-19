@@ -25,22 +25,30 @@ public partial class LoginForm : Form
             ShowError(ex.Message);
             submitButton.Enabled = false;
         }
+        ConfigureLoginLayout();
+    }
+
+    private void ConfigureLoginLayout()
+    {
+        confirmPasswordLabel.Visible = _createAccount;
+        confirmPasswordInput.Visible = _createAccount;
         if (_createAccount)
         {
             titleLabel.Text = "创建管理员";
             descriptionLabel.Text = "首次使用，请设置管理员账号和密码。";
             submitButton.Text = "创建并登录";
+            return;
         }
-        confirmPasswordLabel.Visible = _createAccount;
-        confirmPasswordInput.Visible = _createAccount;
-        if (!_createAccount)
+
+        // 普通登录收起确认密码这一行，Designer 保留完整的创建布局。
+        int row_height = confirmPasswordInput.Bottom - passwordInput.Bottom;
+        Control[] controls_below = { showPasswordCheckBox, messageLabel, submitButton, exitButton, brandFooterLabel };
+        foreach (Control control in controls_below)
         {
-            // 普通登录收起确认密码这一行，避免留下大块空白；Designer 保留完整创建布局。
-            int rowHeight = confirmPasswordInput.Bottom - passwordInput.Bottom;
-            foreach (Control control in new Control[] { showPasswordCheckBox, messageLabel, submitButton, exitButton, brandFooterLabel })
-                control.Top -= rowHeight;
-            ClientSize = new Size(ClientSize.Width, ClientSize.Height - rowHeight);
+            control.Top -= row_height;
         }
+
+        ClientSize = new Size(ClientSize.Width, ClientSize.Height - row_height);
     }
 
     internal LoginUser? User { get; private set; }
@@ -50,7 +58,10 @@ public partial class LoginForm : Form
     // 校验和保存放在后台执行；等待期间禁止重复提交，不阻塞窗口绘制。
     private async Task SubmitAsync()
     {
-        if (_submitting || _loginUnavailable) return;
+        if (_submitting || _loginUnavailable)
+        {
+            return;
+        }
         string userName = userNameInput.Text.Trim();
         string password = passwordInput.Text;
         if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrEmpty(password))
@@ -68,12 +79,21 @@ public partial class LoginForm : Form
         SetSubmitting(true);
         try
         {
-            LoginUser? user = await Task.Run(() =>
+            // 先在界面线程取出输入值，后台只访问账号服务。
+            LoginUser? user;
+            if (_createAccount)
             {
-                if (!_createAccount) return _loginService.ValidateLogin(userName, password);
-                return _loginService.CreateAccount(userName, password);
-            });
-            if (IsDisposed || Disposing) return;
+                user = await Task.Run(() => _loginService.CreateAccount(userName, password));
+            }
+            else
+            {
+                user = await Task.Run(() => _loginService.ValidateLogin(userName, password));
+            }
+
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
             if (user is null)
             {
                 ShowError("账号或密码不正确。");
@@ -88,14 +108,21 @@ public partial class LoginForm : Form
             DialogResult = DialogResult.OK;
             Close();
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException
+                                   or InvalidDataException or UnauthorizedAccessException
                                    or System.Security.Cryptography.CryptographicException)
         {
-            if (!IsDisposed && !Disposing) ShowError(ex.Message);
+            if (!IsDisposed && !Disposing)
+            {
+                ShowError(ex.Message);
+            }
         }
         finally
         {
-            if (!IsDisposed && !Disposing) SetSubmitting(false);
+            if (!IsDisposed && !Disposing)
+            {
+                SetSubmitting(false);
+            }
         }
     }
 
@@ -114,7 +141,10 @@ public partial class LoginForm : Form
         showPasswordCheckBox.Enabled = !submitting;
         submitButton.Enabled = !submitting;
         exitButton.Enabled = !submitting;
-        if (submitting) messageLabel.Text = "正在验证，请稍候…";
+        if (submitting)
+        {
+            messageLabel.Text = "正在验证，请稍候…";
+        }
     }
 
     private void ShowPasswordCheckBox_CheckedChanged(object? sender, EventArgs e)
@@ -139,7 +169,10 @@ public partial class LoginForm : Form
         }
         if (keyData == Keys.Escape)
         {
-            if (!_submitting) ExitButton_Click(this, EventArgs.Empty);
+            if (!_submitting)
+            {
+                ExitButton_Click(this, EventArgs.Empty);
+            }
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -148,7 +181,10 @@ public partial class LoginForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         // 账号写入期间先等待本次提交完成，避免窗口关闭后仍创建账号。
-        if (_submitting && DialogResult != DialogResult.OK) e.Cancel = true;
+        if (_submitting && DialogResult != DialogResult.OK)
+        {
+            e.Cancel = true;
+        }
         base.OnFormClosing(e);
     }
 }
