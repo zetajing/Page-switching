@@ -108,9 +108,10 @@ internal sealed class DatabaseSyncService
                 monitoring_identity = Path.Combine(Path.GetDirectoryName(archive_identity)!, "AxisMonitoring");
             }
 
+            // 先打开并初始化全部表。任何一张表失败，都不会开始写入归档文件。
             for (int kind = 0; kind < DatabaseStore.Names.Length; kind++)
             {
-                var store = _open(kind, connection);
+                IInduLinkHistoryStore store = _open(kind, connection);
                 stores.Add(store);
                 await store.InitializeAsync(token).ConfigureAwait(false);
             }
@@ -120,8 +121,9 @@ internal sealed class DatabaseSyncService
 
             if (round.Failures == 0)
             {
-                Status = $"同步完成：{round.Count}条记录或归档任务；{DateTimeOffset.Now:HH:mm:ss}";
-                LastSuccess = DateTimeOffset.Now;
+                DateTimeOffset completed_at = DateTimeOffset.Now;
+                Status = $"同步完成：{round.Count}条记录或归档任务；{completed_at:HH:mm:ss}";
+                LastSuccess = completed_at;
             }
             else
             {
@@ -206,24 +208,28 @@ internal sealed class DatabaseSyncService
                 await ImportAsync(path, () => SyncMonitorAsync(path, monitoring_root, monitoring_identity));
             }
 
-            foreach (var manifest in WaveDataWorkspace.Shared.ListSessions())
+            foreach (WaveCaptureManifest manifest in WaveDataWorkspace.Shared.ListSessions())
             {
-                if (manifest.EndedAt is null)
+                if (!ShouldSyncSession(manifest, destination))
                 {
                     continue;
                 }
-
-                // 旧版本只写过任务索引，或本次换了目标库，仍须补传明细。
-                bool has_synced_details =
-                    manifest.SyncStatus == SYNC_COMPLETED
-                    && manifest.DatabaseDetailVersion >= 1;
-                if (has_synced_details && manifest.DatabaseTarget == destination)
-                {
-                    continue;
-                }
-
                 await ImportAsync(manifest.CsvPath, () => SyncSensorAsync(manifest, destination));
             }
+        }
+
+        private static bool ShouldSyncSession(WaveCaptureManifest manifest, string destination)
+        {
+            if (manifest.EndedAt is null)
+            {
+                return false;
+            }
+
+            // 旧版本只写过任务索引，或本次换了目标库，仍须补传明细。
+            bool has_synced_details =
+                manifest.SyncStatus == SYNC_COMPLETED
+                && manifest.DatabaseDetailVersion >= 1;
+            return !has_synced_details || manifest.DatabaseTarget != destination;
         }
 
         // 普通失败只影响当前文件，取消请求则结束整轮。

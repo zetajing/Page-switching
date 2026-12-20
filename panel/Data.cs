@@ -166,10 +166,7 @@ public partial class Data : UserControl
             }
             sampleGrid.Refresh();
             ShowRecentSamples(_workspace, manifest, SelectedChannel());
-            status.Text = $"任务 {manifest.SessionId:N}：{manifest.SampleCount:N0} 点；"
-                + $"表格显示前 {TABLE_SAMPLE_LIMIT:N0} 点。文件：{manifest.CsvPath}";
-            if (!string.IsNullOrWhiteSpace(manifest.SyncError))
-                status.Text += "；数据库：" + manifest.SyncError;
+            status.Text = BuildSessionStatus(manifest);
         }
         catch (Exception ex)
         {
@@ -282,23 +279,54 @@ public partial class Data : UserControl
 
     private async Task SyncAsync()
     {
-        if (_workspace is null) return;
-        syncButton.Enabled = false;
+        if (_workspace is null)
+        {
+            return;
+        }
+
+        SetSyncButtonEnabled(false);
         try
         {
             await _workspace.SynchronizeSessionsAsync();
-            if (IsDisposed) return;
+            if (IsDisposed)
+            {
+                return;
+            }
+
             RefreshSessions();
             status.Text = DatabaseSyncService.Shared.Status;
         }
         catch (Exception ex)
         {
-            if (!IsDisposed) status.Text = "数据库同步失败，本地文件已保留：" + ex.Message;
+            if (!IsDisposed)
+            {
+                status.Text = "数据库同步失败，本地文件已保留：" + ex.Message;
+            }
         }
         finally
         {
-            if (!IsDisposed) syncButton.Enabled = true;
+            if (!IsDisposed)
+            {
+                SetSyncButtonEnabled(true);
+            }
         }
+    }
+
+    private static string BuildSessionStatus(WaveCaptureManifest manifest)
+    {
+        string message = $"任务 {manifest.SessionId:N}：{manifest.SampleCount:N0} 点；"
+            + $"表格显示前 {TABLE_SAMPLE_LIMIT:N0} 点。文件：{manifest.CsvPath}";
+        if (!string.IsNullOrWhiteSpace(manifest.SyncError))
+        {
+            message += "；数据库：" + manifest.SyncError;
+        }
+
+        return message;
+    }
+
+    private void SetSyncButtonEnabled(bool is_enabled)
+    {
+        syncButton.Enabled = is_enabled;
     }
 
     private async Task ExportLegacyAsync()

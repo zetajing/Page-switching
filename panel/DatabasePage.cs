@@ -34,9 +34,16 @@ public partial class DatabasePage : UserControl
     private void StatusTimer_Tick(object? sender, EventArgs e) => UpdateSyncStatus();
     private void UpdateSyncStatus()
     {
-        string message = DatabaseSyncService.Shared.Status;
+        // 页面只读取共享状态，不在定时器中启动同步。
+        var sync_service = DatabaseSyncService.Shared;
+        string message = "数据库同步：" + sync_service.Status;
+        if (sync_service.LastSuccess.HasValue)
+        {
+            message += $"；最近成功：{sync_service.LastSuccess.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+        }
+
         string? archive_error = DatabaseArchive.LastError;
-        if (archive_error is not null)
+        if (!string.IsNullOrWhiteSpace(archive_error))
         {
             message += "；" + archive_error;
         }
@@ -65,11 +72,14 @@ public partial class DatabasePage : UserControl
         try
         {
             // 先读取页面输入，再异步查询；查询结果与后续改动的筛选条件分开。
-            int kind = kindPicker.SelectedIndex;
-            var from = new DateTimeOffset(fromDate.Value);
-            var to = new DateTimeOffset(toDate.Value);
-            string task_id = taskId.Text;
-            DataTable rows = await DatabaseStore.QueryAsync(kind, from, to, task_id, timeout.Token);
+            int record_kind = kindPicker.SelectedIndex;
+            DateTimeOffset from_time = new(fromDate.Value);
+            DateTimeOffset to_time = new(toDate.Value);
+            string task_id = taskId.Text.Trim();
+
+            // 查询使用点击时的筛选条件，避免等待数据库期间输入变化影响结果。
+            DataTable rows = await DatabaseStore.QueryAsync(
+                record_kind, from_time, to_time, task_id, timeout.Token);
 
             // 窗口关闭期间返回的结果没有绑定到表格，需要在这里释放。
             if (IsDisposed || _requests.IsCancellationRequested)
@@ -83,9 +93,9 @@ public partial class DatabasePage : UserControl
             previous?.Dispose();
 
             int row_count = rows.Rows.Count;
-            if (kind == DatabaseStore.POINT_BLOCKS)
+            if (record_kind == DatabaseStore.POINT_BLOCKS)
             {
-                resultStatus.Text = $"显示1块点位，共{row_count}点；并非整份文件。";
+                resultStatus.Text = $"显示1块点位，共{row_count}点；这里是预览，不是整份文件。";
             }
             else
             {
@@ -136,7 +146,10 @@ public partial class DatabasePage : UserControl
     private void ExportButton_Click(object? sender, EventArgs e)
     {
         if (grid.DataSource is not DataTable table || table.Rows.Count == 0)
-        { resultStatus.Text = "请先查询到记录。"; return; }
+        {
+            resultStatus.Text = "请先查询到记录。";
+            return;
+        }
         using var dialog = new SaveFileDialog { Filter = "查询结果 (*.csv)|*.csv", FileName = "数据库查询.csv" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
@@ -145,7 +158,10 @@ public partial class DatabasePage : UserControl
             resultStatus.Text = "已导出当前查询结果：" + dialog.FileName;
             OperationJournal.Record("数据库", resultStatus.Text);
         }
-        catch (Exception ex) { resultStatus.Text = "导出失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            resultStatus.Text = "导出失败：" + ex.Message;
+        }
     }
     private static void WriteQueryCsv(DataTable table, string path)
     {

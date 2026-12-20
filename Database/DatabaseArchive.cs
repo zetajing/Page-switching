@@ -239,9 +239,13 @@ internal static class DatabaseArchive
         lock (Gate)
         {
             var items = new List<DatabaseOperation>(count);
-            foreach (string line in File.ReadLines(path).Skip(offset).Take(count))
+            IEnumerable<string> lines = File.ReadLines(path)
+                .Skip(offset)
+                .Take(count);
+            foreach (string line in lines)
             {
-                var item = JsonSerializer.Deserialize<DatabaseOperation>(line);
+                DatabaseOperation? item =
+                    JsonSerializer.Deserialize<DatabaseOperation>(line);
                 if (item is null)
                 {
                     throw new InvalidDataException("日志归档为空。");
@@ -266,6 +270,7 @@ internal static class DatabaseArchive
             if (File.Exists(temporary)) File.Delete(temporary);
         }
     }
+    // 归档失败只更新状态并记录日志，不把异常带回设备控制调用链。
     private static void ReportError(Exception ex)
     {
         LastError = "本地数据库归档失败：" + ex.Message;
