@@ -7,6 +7,7 @@ internal static class DatabaseRows
 {
     private const int AXIS_FIELD_COUNT = 16;
     private const int SENSOR_FIELD_COUNT = 5;
+    private const int AXIS_EXTRA_COLUMNS = 2;
 
     internal static IEnumerable<object[]> AxisSamples(Guid monitorId, string path)
     {
@@ -31,7 +32,7 @@ internal static class DatabaseRows
             }
 
             // 数据库行比 CSV 多两列，依次是监测任务号和从 0 开始的样本序号。
-            var row = new object[AXIS_FIELD_COUNT + 2];
+            var row = new object[AXIS_FIELD_COUNT + AXIS_EXTRA_COLUMNS];
             row[0] = monitorId;
             row[1] = index++;
             row[2] = DateTimeOffset.Parse(fields[0], CultureInfo.InvariantCulture);
@@ -74,8 +75,10 @@ internal static class DatabaseRows
                 throw new InvalidDataException("传感器CSV字段数不符。");
             }
 
-            DateTimeOffset timestamp = DateTimeOffset.Parse(fields[0], CultureInfo.InvariantCulture);
-            int channel = int.Parse(fields[1], CultureInfo.InvariantCulture);
+            DateTimeOffset timestamp = DateTimeOffset.Parse(
+                fields[0], CultureInfo.InvariantCulture);
+            int channel = int.Parse(
+                fields[1], CultureInfo.InvariantCulture);
             object raw_count = SmallInteger(fields[2]);
             object calibrated_value = Number(fields[3]);
             string calibration_version = fields[4];
@@ -166,14 +169,39 @@ internal static class DatabaseRows
         }
     }
 
-    // 空字段与真实的 0、false 分开保存。
-    private static object Integer(string value) => value.Length == 0 ? DBNull.Value : long.Parse(value, CultureInfo.InvariantCulture);
-    private static object SmallInteger(string value) => value.Length == 0 ? DBNull.Value : int.Parse(value, CultureInfo.InvariantCulture);
-    private static object Boolean(string value) => value.Length == 0 ? DBNull.Value : bool.Parse(value);
+    // 空字段与真实的 0、false 分开保存，数据库查询时才能识别缺测。
+    private static object Integer(string value)
+    {
+        return value.Length == 0
+            ? DBNull.Value
+            : long.Parse(value, CultureInfo.InvariantCulture);
+    }
+
+    private static object SmallInteger(string value)
+    {
+        return value.Length == 0
+            ? DBNull.Value
+            : int.Parse(value, CultureInfo.InvariantCulture);
+    }
+
+    private static object Boolean(string value)
+    {
+        return value.Length == 0
+            ? DBNull.Value
+            : bool.Parse(value);
+    }
+
     private static object Number(string value)
     {
-        if (value.Length == 0) return DBNull.Value;
-        double number = double.Parse(value, CultureInfo.InvariantCulture);
-        return double.IsFinite(number) ? number : DBNull.Value;
+        if (value.Length == 0)
+        {
+            return DBNull.Value;
+        }
+
+        double number = double.Parse(
+            value, CultureInfo.InvariantCulture);
+        return double.IsFinite(number)
+            ? number
+            : DBNull.Value;
     }
 }

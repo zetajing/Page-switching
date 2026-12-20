@@ -36,21 +36,61 @@ internal static class DatabaseStore
         "WaveAxisHistory", "WaveSensorSessionHistory", "WaveSensorHistory", "WaveMonitorReports"
     };
 
-    internal static bool Enabled => bool.TryParse(AppSettings.Read("DatabaseEnabled"), out bool enabled) && enabled;
-    internal static string ConnectionString => Normalize(AppSettings.Read("DatabaseConnectionString") ?? "");
+    internal static bool Enabled
+    {
+        get
+        {
+            return bool.TryParse(
+                AppSettings.Read("DatabaseEnabled"),
+                out bool enabled) && enabled;
+        }
+    }
+
+    internal static string ConnectionString
+    {
+        get
+        {
+            string configured =
+                AppSettings.Read("DatabaseConnectionString")
+                ?? string.Empty;
+            return Normalize(configured);
+        }
+    }
     internal static string Normalize(string text)
     {
         // JDBC URL 不能交给 .NET 驱动解析；提示可直接填写的格式，不回显账号密码。
-        if (text.TrimStart().StartsWith("jdbc:", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("请使用 .NET SQL Server 连接字符串，不支持 JDBC。示例：Server=localhost;Database=WaveControl;Integrated Security=False；账号和密码请在下方填写。");
-        var builder = new SqlConnectionStringBuilder(text) { ConnectTimeout = CONNECT_TIMEOUT_SECONDS };
-        if (string.IsNullOrWhiteSpace(builder.DataSource) || string.IsNullOrWhiteSpace(builder.InitialCatalog))
-            throw new InvalidOperationException("请填写SQL Server服务器和数据库名称。");
+        if (text.TrimStart().StartsWith(
+            "jdbc:", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "请使用 .NET SQL Server 连接字符串，不支持 JDBC。" +
+                "示例：Server=localhost;Database=WaveControl;" +
+                "Integrated Security=False；账号和密码请在下方填写。");
+        }
+
+        var builder = new SqlConnectionStringBuilder(text)
+        {
+            ConnectTimeout = CONNECT_TIMEOUT_SECONDS
+        };
+
+        bool has_server = !string.IsNullOrWhiteSpace(
+            builder.DataSource);
+        bool has_database = !string.IsNullOrWhiteSpace(
+            builder.InitialCatalog);
+        if (!has_server || !has_database)
+        {
+            throw new InvalidOperationException(
+                "请填写SQL Server服务器和数据库名称。");
+        }
+
         return builder.ConnectionString;
     }
     internal static IInduLinkHistoryStore Open(int kind, string connectionString)
     {
-        if (kind < 0 || kind >= Tables.Length) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (kind < 0 || kind >= Tables.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
         return new SqlServerInduLinkDataStore(new SqlServerDataStoreOptions
         {
             ConnectionString = Normalize(connectionString),
@@ -103,15 +143,34 @@ internal static class DatabaseStore
     internal static IEnumerable<InduLinkDataRecord> PointBlocks(DatabaseWaveData data, string binary)
     {
         using var stream = File.OpenRead(binary);
-        if (stream.Length != (long)data.PointCount * sizeof(double)) throw new InvalidDataException("点位归档长度不符。");
+        long expected_bytes =
+            (long)data.PointCount * sizeof(double);
+        if (stream.Length != expected_bytes)
+        {
+            throw new InvalidDataException("点位归档长度不符。");
+        }
+
         int offset = 0;
         while (offset < data.PointCount)
         {
             int count = Math.Min(POINTS_PER_BLOCK, data.PointCount - offset);
-            var bytes = new byte[count * sizeof(double)];
+            int byte_count = count * sizeof(double);
+            var bytes = new byte[byte_count];
             stream.ReadExactly(bytes);
-            var record = JsonRecord(data.DataId, "points/" + offset.ToString("D8", CultureInfo.InvariantCulture), data.CreatedAt,
-                new { FirstPoint = offset, Count = count, data.SampleTime });
+
+            string address =
+                "points/" + offset.ToString(
+                    "D8", CultureInfo.InvariantCulture);
+            var record = JsonRecord(
+                data.DataId,
+                address,
+                data.CreatedAt,
+                new
+                {
+                    FirstPoint = offset,
+                    Count = count,
+                    data.SampleTime
+                });
             record.RawData = bytes;
             yield return record;
             offset += count;
@@ -131,9 +190,10 @@ internal static class DatabaseStore
         foreach (object[] row in DatabaseRows.AxisSamples(id, csv))
         {
             var values = new Dictionary<string, object?>();
-            for (int i = 0; i < names.Length; i++)
+            for (int index = 0; index < names.Length; index++)
             {
-                values[names[i]] = row[i] is DBNull ? null : row[i];
+                values[names[index]] =
+                    row[index] is DBNull ? null : row[index];
             }
 
             string outcome = (string)row[9];

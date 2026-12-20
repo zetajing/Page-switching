@@ -5,8 +5,9 @@ using System.Text.Json;
 
 namespace Page_switching;
 
-internal sealed record DatabaseOperation(Guid Id, DateTimeOffset At, string UserName, ushort Station,
-    Guid? RunId, string Page, string Message);
+// 每条操作日志保留用户、控制站和运行号，便于数据库同步后追溯来源。
+internal sealed record DatabaseOperation(Guid Id, DateTimeOffset At,
+    string UserName, ushort Station, Guid? RunId, string Page, string Message);
 internal sealed record DatabaseWaveData(string DataId, string FileName, int PointCount, double SampleTime, DateTimeOffset CreatedAt);
 internal sealed record DatabaseWaveRun(Guid RunId, string? DataId, Guid? MonitorRunId, string UserName, ushort Station,
     uint Sequence, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string Status, string? Error);
@@ -15,6 +16,9 @@ internal sealed record DatabaseWaveRun(Guid RunId, string? DataId, Guid? Monitor
 internal static class DatabaseArchive
 {
     private const int POINT_BUFFER_BYTES = 65536;
+    private const string OPERATIONS_FOLDER = "operations";
+    private const string WAVES_FOLDER = "waves";
+    private const string RUNS_FOLDER = "runs";
     private static readonly object Gate = new();
     private static volatile bool _active;
     private static string _user = "未登录";
@@ -38,7 +42,9 @@ internal static class DatabaseArchive
         {
             _user = user;
             _station = station;
+            _runId = null;
             _active = true;
+            LastError = null;
         }
     }
 
@@ -52,7 +58,7 @@ internal static class DatabaseArchive
             try
             {
                 // 按 UTC 小时分文件。每条操作占一行，补传按已确认的行数继续读取。
-                string folder = Path.Combine(Root, "operations");
+                string folder = Path.Combine(Root, OPERATIONS_FOLDER);
                 Directory.CreateDirectory(folder);
                 DateTimeOffset utc_time = at.ToUniversalTime();
                 string file_name = utc_time.ToString("yyyyMMdd-HH", CultureInfo.InvariantCulture) + ".jsonl";
@@ -75,7 +81,7 @@ internal static class DatabaseArchive
         string? temporary = null;
         try
         {
-            string folder = Path.Combine(Root, "waves");
+            string folder = Path.Combine(Root, WAVES_FOLDER);
             Directory.CreateDirectory(folder);
             temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
             await WritePointFileAsync(temporary, points, token).ConfigureAwait(false);
@@ -227,11 +233,12 @@ internal static class DatabaseArchive
         }
     }
 
-    internal static IReadOnlyList<DatabaseOperation> ReadOperations(string path, int offset, int count)
+    internal static IReadOnlyList<DatabaseOperation> ReadOperations(
+        string path, int offset, int count)
     {
         lock (Gate)
         {
-            var items = new List<DatabaseOperation>();
+            var items = new List<DatabaseOperation>(count);
             foreach (string line in File.ReadLines(path).Skip(offset).Take(count))
             {
                 var item = JsonSerializer.Deserialize<DatabaseOperation>(line);
@@ -244,7 +251,7 @@ internal static class DatabaseArchive
             return items.ToArray();
         }
     }
-    private static string RunPath(Guid id) => Path.Combine(Root, "runs", id.ToString("N") + ".json");
+    private static string RunPath(Guid id) => Path.Combine(Root, RUNS_FOLDER, id.ToString("N") + ".json");
     internal static async Task SaveJsonAsync<T>(string path, T value, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -11,6 +11,7 @@ internal sealed class DatabaseSyncService
     private const int SYNC_DELAY_MS = 5000;
     private const int STOP_WAIT_SECONDS = 2;
     private const int BATCH_SIZE = 200;
+    private const string SYNC_COMPLETED = "已同步";
 
     internal static DatabaseSyncService Shared { get; } = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -33,10 +34,13 @@ internal sealed class DatabaseSyncService
 
     internal void Start()
     {
-        if (_worker.IsCompleted)
+        // 多次进入主窗体时只保留一个后台同步循环。
+        if (!_worker.IsCompleted)
         {
-            _worker = Task.Run(LoopAsync);
+            return;
         }
+
+        _worker = Task.Run(LoopAsync);
     }
 
     private async Task LoopAsync()
@@ -91,10 +95,9 @@ internal sealed class DatabaseSyncService
 
             Status = "正在同步本地归档……";
             string connection = _connection();
-            // 进度按服务器和数据库隔离。更改密码不会触发整库重放。
-            var target = new System.Data.SqlClient.SqlConnectionStringBuilder(connection);
-            string destination = Hash(target.DataSource + "|" + target.InitialCatalog);
-            string cursor_root = Path.Combine(DatabaseArchive.Root, "sync", destination);
+            string destination = GetDestinationKey(connection);
+            string cursor_root = Path.Combine(
+                DatabaseArchive.Root, "sync", destination);
             Directory.CreateDirectory(cursor_root);
 
             // 迁移过的文件仍按原路径识别，避免搬目录后重复入库。
@@ -152,6 +155,17 @@ internal sealed class DatabaseSyncService
         }
     }
 
+    // 只使用服务器和数据库名称生成同步目录。更改密码不会重放整库。
+    private static string GetDestinationKey(string connection)
+    {
+        var target =
+            new System.Data.SqlClient.SqlConnectionStringBuilder(
+                connection);
+        string server_and_database =
+            target.DataSource + "|" + target.InitialCatalog;
+        return Hash(server_and_database);
+    }
+
     // 一轮只使用本轮打开的表和进度目录。切换数据库后下一轮重新创建，不复用旧进度。
     private sealed class SyncRound
     {
@@ -200,7 +214,9 @@ internal sealed class DatabaseSyncService
                 }
 
                 // 旧版本只写过任务索引，或本次换了目标库，仍须补传明细。
-                bool has_synced_details = manifest.SyncStatus == "已同步" && manifest.DatabaseDetailVersion >= 1;
+                bool has_synced_details =
+                    manifest.SyncStatus == SYNC_COMPLETED
+                    && manifest.DatabaseDetailVersion >= 1;
                 if (has_synced_details && manifest.DatabaseTarget == destination)
                 {
                     continue;
@@ -404,19 +420,44 @@ internal sealed class DatabaseSyncService
         private async Task WriteBatchAsync(int kind, string id, int offset, List<InduLinkDataRecord> batch)
         {
             // 起始偏移决定批次地址，重试时覆盖同一批。
-            string address = "batch/" + offset.ToString("D10");
-            foreach (var record in batch)
+            string address =
+                "batch/" + offset.ToString("D10");
+
+            foreach (InduLinkDataRecord record in batch)
             {
+                // 重试使用同一个地址，替换同一批而不是追加重复数据。
                 record.Address = address;
             }
             await DatabaseStore.ReplaceBatchAsync(_stores[kind], id, address, batch, _token).ConfigureAwait(false);
         }
     }
 
-    private static IEnumerable<string> Files(string path, string pattern, SearchOption option = SearchOption.TopDirectoryOnly) =>
-        Directory.Exists(path) ? Directory.EnumerateFiles(path, pattern, option) : Array.Empty<string>();
-    private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json) ?? throw new InvalidDataException("归档内容为空。");
-    private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static IEnumerable<string> Files(
+        string path,
+        string pattern,
+        SearchOption option = SearchOption.TopDirectoryOnly)
+    {
+        if (!Directory.Exists(path))
+        {
+            return Array.Empty<string>();
+        }
+
+        return Directory.EnumerateFiles(path, pattern, option);
+    }
+
+    private static T Read<T>(string json)
+    {
+        return JsonSerializer.Deserialize<T>(json)
+            ?? throw new InvalidDataException("归档内容为空。");
+    }
+
+    private static string Hash(string text)
+    {
+        byte[] bytes =
+            Encoding.UTF8.GetBytes(text);
+        byte[] digest = SHA256.HashData(bytes);
+        return Convert.ToHexString(digest);
+    }
     private static async Task WriteMarkerAsync(string path, string text, CancellationToken token)
     {
         string temporary = path + ".tmp";
