@@ -30,26 +30,7 @@ public sealed class WaveDataWorkspace : IDisposable
     {
         RootDirectory = ProgramDataPaths.InProgramDirectory("WaveHeight");
         Directory.CreateDirectory(RootDirectory);
-        var path = Path.Combine(RootDirectory, "calibrations.json");
-        if (File.Exists(path))
-        {
-            try
-            {
-                string json = File.ReadAllText(path);
-                var profiles = JsonSerializer.Deserialize<List<WaveCalibrationProfile>>(json);
-                foreach (var profile in profiles ?? [])
-                {
-                    if (profile.Channel is >= 1 and <= 6)
-                    {
-                        _profiles[profile.Channel] = profile;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                CalibrationLoadError = "标定配置读取失败，原文件已保留：" + ex.Message;
-            }
-        }
+        LoadCalibrationProfiles();
     }
 
     // 标定管理：返回副本，保存成功后才替换工作区内的配置。
@@ -73,7 +54,7 @@ public sealed class WaveDataWorkspace : IDisposable
     public void SaveCalibration(WaveCalibrationProfile profile)
     {
         ValidateChannel(profile.Channel);
-        if (profile.Points.Count < 2 || !double.IsFinite(profile.Slope) || !double.IsFinite(profile.Intercept))
+        if (!IsValidCalibration(profile))
             throw new InvalidOperationException("请先完成有效的标定计算。");
         lock (_gate)
             SaveProfiles([profile]);
@@ -86,7 +67,7 @@ public sealed class WaveDataWorkspace : IDisposable
         foreach (var profile in profiles)
         {
             ValidateChannel(profile.Channel);
-            if (profile.Points.Count < 2 || !double.IsFinite(profile.Slope) || !double.IsFinite(profile.Intercept))
+            if (!IsValidCalibration(profile))
                 throw new InvalidOperationException($"CH{profile.Channel}标定系数无效。");
         }
         lock (_gate) SaveProfiles(profiles);
@@ -95,13 +76,7 @@ public sealed class WaveDataWorkspace : IDisposable
     // 采集会话：写入和结束都受同一把锁保护，避免释放正在使用的文件。
     public WaveCaptureManifest StartSession(string deviceAddress, int sampleRateHz, IReadOnlyCollection<int> channels)
     {
-        bool is_ch1_only = channels.Count == 1
-            && channels.Contains(SUPPORTED_CHANNEL);
-        if (!is_ch1_only)
-        {
-            throw new NotSupportedException(
-                "通道 2–6 的设备协议尚未确认，当前只允许通道 1 实采。");
-        }
+        EnsureSupportedChannels(channels);
         lock (_gate)
         {
             if (_activeManifest is not null)
@@ -537,6 +512,48 @@ public sealed class WaveDataWorkspace : IDisposable
         if (channel is < SUPPORTED_CHANNEL or > MAX_CHANNEL)
         {
             throw new ArgumentOutOfRangeException(nameof(channel));
+        }
+    }
+
+    private void LoadCalibrationProfiles()
+    {
+        string path = Path.Combine(RootDirectory, "calibrations.json");
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(path);
+            var profiles = JsonSerializer.Deserialize<List<WaveCalibrationProfile>>(json);
+            foreach (WaveCalibrationProfile profile in profiles ?? [])
+            {
+                if (profile.Channel is >= 1 and <= MAX_CHANNEL)
+                {
+                    _profiles[profile.Channel] = profile;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            CalibrationLoadError = "标定配置读取失败，原文件已保留：" + ex.Message;
+        }
+    }
+
+    private static bool IsValidCalibration(WaveCalibrationProfile profile) =>
+        profile.Points.Count >= 2
+        && double.IsFinite(profile.Slope)
+        && double.IsFinite(profile.Intercept);
+
+    private static void EnsureSupportedChannels(IReadOnlyCollection<int> channels)
+    {
+        bool is_ch1_only = channels.Count == 1
+            && channels.Contains(SUPPORTED_CHANNEL);
+        if (!is_ch1_only)
+        {
+            throw new NotSupportedException(
+                "通道 2–6 的设备协议尚未确认，当前只允许通道 1 实采。");
         }
     }
 

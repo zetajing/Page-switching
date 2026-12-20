@@ -24,7 +24,10 @@ public sealed class WaveCalibrationProfile
     {
         // 使用中心化最小二乘拟合，将扣除零点后的原始值换算成标定水位。
         if (Points.Count < 2)
+        {
             throw new InvalidOperationException("至少需要两个标定点。");
+        }
+
         double mean_raw_count = Points.Average(
             point => point.RawCount - ZeroRawCount);
         double mean_water_level = Points.Average(
@@ -46,8 +49,7 @@ public sealed class WaveCalibrationProfile
             * (point.WaterLevel - mean_water_level));
 
         Slope = numerator / denominator;
-        Intercept =
-            mean_water_level - Slope * mean_raw_count;
+        Intercept = mean_water_level - Slope * mean_raw_count;
         Version = Guid.NewGuid().ToString("N");
     }
 }
@@ -59,8 +61,10 @@ public sealed record WaveSample(
 /// <summary>一次采集任务的索引信息，保存于会话目录下的 session.json。</summary>
 public sealed class WaveCaptureManifest
 {
-    public Guid? RunId { get; set; } // 开始采集时的本机造波任务；独立采集时为空。
-    public int DatabaseDetailVersion { get; set; } // 旧版只同步索引为0，本版逐点数据成功后为1。
+    // 开始采集时的本机造波任务，独立采集时为空。
+    public Guid? RunId { get; set; }
+    // 旧版只同步索引为0，本版逐点数据成功后为1。
+    public int DatabaseDetailVersion { get; set; }
     public string DatabaseTarget { get; set; } = "";
     public Guid SessionId { get; set; }
     public string DeviceAddress { get; set; } = "";

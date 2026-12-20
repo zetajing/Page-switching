@@ -5,6 +5,8 @@ namespace Page_switching;
 // 会话生命周期：登记会话、执行本次操作、失败清理；跨页持续运行。
 public sealed partial class AxisService
 {
+    private const int WAVE_SESSION_LOCK_TIMEOUT_MS = 2000;
+    private const int WAVE_HEARTBEAT_TIMEOUT_MS = 2000;
     private readonly object _waveSync = new(); // 登记操作与停止请求，防止同时启动两个会话。
     private readonly SemaphoreSlim _waveStopGate = new(1, 1); // 用户停止与失败清理共用，防止同时释放请求。
     private CancellationTokenSource? _waveCancellation; // 停止先取消旧任务，再等待它退出。
@@ -30,7 +32,7 @@ public sealed partial class AxisService
             if (WaveOperationActive) throw new InvalidOperationException("已有造波操作正在执行。");
             _waveCancellation?.Dispose();
             _waveCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var token = _waveCancellation.Token;
+            CancellationToken token = _waveCancellation.Token;
             _waveActive = true;
             _waveNeedsStop = false;
             _waveTask = Task.Run(() => ExecuteWaveOperationAsync(operation, token), CancellationToken.None);
@@ -70,7 +72,7 @@ public sealed partial class AxisService
     {
         await WaveWriteAsync(StationPrefix + ".xWaveSession", DataType.Bool, true, token);
         // 确认 PLC 已进入会话锁，再开始任何数据或运动操作。
-        var until = Environment.TickCount64 + 2000;
+        long until = Environment.TickCount64 + WAVE_SESSION_LOCK_TIMEOUT_MS;
         while (!AuthorityStatus.Locked)
         {
             token.ThrowIfCancellationRequested();
@@ -81,7 +83,12 @@ public sealed partial class AxisService
         await WaveWriteAsync("GVL_motion.nCommandStation", DataType.UInt16, ControlStationCode, token);
         _waveLastPlcHeartbeat = null;
         _waveHeartbeatConfirmed = false;
-        await WaitWaveFrameAsync(_ => _waveHeartbeatConfirmed, 2000, "等待 PLC 心跳", token, allowError: true);
+        await WaitWaveFrameAsync(
+            _ => _waveHeartbeatConfirmed,
+            WAVE_HEARTBEAT_TIMEOUT_MS,
+            "等待 PLC 心跳",
+            token,
+            allowError: true);
     }
 
     // 必要时停车，再释放会话；停车错误不能清掉原始失败，最后才结束忙状态。
@@ -107,10 +114,22 @@ public sealed partial class AxisService
         }
         finally
         {
-            EndRuntimeMonitoring(failure is null ? "本次造波操作结束" : failure is OperationCanceledException ? "造波已取消" : "运动故障：" + failure.Message);
+            EndRuntimeMonitoring(GetWaveEndMessage(failure));
             DatabaseArchive.EndRun(_databaseRun, _waveStatus.Stage, failure?.Message ?? _waveStatus.Error);
             _databaseRun = null;
             _waveActive = false;
         }
+    }
+
+    private static string GetWaveEndMessage(Exception? failure)
+    {
+        if (failure is null)
+        {
+            return "本次造波操作结束";
+        }
+
+        return failure is OperationCanceledException
+            ? "造波已取消"
+            : "运动故障：" + failure.Message;
     }
 }
