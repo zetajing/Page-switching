@@ -10,6 +10,9 @@ namespace Page_switching.panel
         private readonly CancellationTokenSource _lifetime = new();
         private string _metadata = "{}";
 
+        private static readonly int[] BuiltInSpectrumCodes = { 1, 6, 4, 9, 0, 0, 0, 0 };
+        private static readonly int[] LegacySpectrumCodes = { 1, 2, 4, 6, 3, 7, 8, 9 };
+
         public WaveAnalysisPage()
         {
             InitializeComponent();
@@ -23,10 +26,24 @@ namespace Page_switching.panel
             importResultsButton.Click += (_, _) => ImportLegacyResults();
             Disposed += DisposeLifetime;
             inputPath.TextChanged += (_, _) => ClearResult();
-            foreach (var number in new[] { channelInput, rateInput, heightInput, periodInput, gammaInput, passesInput, pointsInput, depthInput })
+            AntdUI.InputNumber[] number_inputs =
+            {
+                channelInput, rateInput, heightInput, periodInput,
+                gammaInput, passesInput, pointsInput, depthInput
+            };
+            foreach (AntdUI.InputNumber number in number_inputs)
+            {
                 number.ValueChanged += (_, _) => ClearResult();
-            foreach (var picker in new[] { unitInput, spectrumInput, methodInput })
-                picker.SelectedIndexChanged += (_, _) => ClearResult();
+            }
+
+            AntdUI.Select[] selectors =
+            {
+                unitInput, spectrumInput, methodInput
+            };
+            foreach (AntdUI.Select selector in selectors)
+            {
+                selector.SelectedIndexChanged += (_, _) => ClearResult();
+            }
         }
 
         private void InitializeTables()
@@ -43,52 +60,72 @@ namespace Page_switching.panel
 
         private async Task AnalyzeAsync()
         {
-            if (_busy) return;
-            _result = null;
-            elementsRows.Rows.Clear();
-            elements.Refresh();
-            plot.SetSeries([], [], []);
+            if (_busy)
+            {
+                return;
+            }
+
+            ClearResult();
             _busy = true;
             analyzeButton.Enabled = false;
             options.Enabled = false;
             exportSpectrumButton.Enabled = exportElementsButton.Enabled = false;
             try
             {
-                var path = inputPath.Text;
-                var channel = (int)channelInput.Value;
-                var mm = unitInput.SelectedIndex == 0;
-                var hs = (double)heightInput.Value;
-                var period = (double)periodInput.Value;
-                var gamma = (double)gammaInput.Value;
-                var passes = (int)passesInput.Value;
-                var points = (int)pointsInput.Value;
-                var index = spectrumInput.SelectedIndex;
-                var code = new[] { 1, 6, 4, 9, 0, 0, 0, 0 }[index];
-                var rate = (double)rateInput.Value;
-                var depth = (double)depthInput.Value;
-                var legacy = methodInput.SelectedIndex == 1;
+                string path = inputPath.Text.Trim();
+                int channel = (int)channelInput.Value;
+                bool input_is_millimetres = unitInput.SelectedIndex == 0;
+                double theoretical_height = (double)heightInput.Value;
+                double theoretical_period = (double)periodInput.Value;
+                double gamma = (double)gammaInput.Value;
+                int smooth_passes = (int)passesInput.Value;
+                int smooth_points = (int)pointsInput.Value;
+                int spectrum_index = spectrumInput.SelectedIndex;
+                int built_in_spectrum = BuiltInSpectrumCodes[spectrum_index];
+                double sample_rate = (double)rateInput.Value;
+                double water_depth = (double)depthInput.Value;
+                bool use_legacy_analysis = methodInput.SelectedIndex == 1;
                 var metadata = System.Text.Json.JsonSerializer.Serialize(new
                 {
                     Source = path,
                     Channel = channel,
                     LegacyUnit = unitInput.Text,
-                    CsvSampleRate = rate,
-                    Height = hs,
-                    Period = period,
-                    Depth = depth,
+                    CsvSampleRate = sample_rate,
+                    Height = theoretical_height,
+                    Period = theoretical_period,
+                    Depth = water_depth,
                     Gamma = gamma,
                     Spectrum = spectrumInput.Text,
-                    Passes = passes,
-                    Points = points,
-                    Method = legacy ? "Legacy-WaveTJU-6m-11" : "MeanRemoved-Hann-OneSidedFFT-UpCrossing"
+                    Passes = smooth_passes,
+                    Points = smooth_points,
+                    Method = use_legacy_analysis ? "Legacy-WaveTJU-6m-11" : "MeanRemoved-Hann-OneSidedFFT-UpCrossing"
                 });
-                if (!legacy && code == 0) throw new InvalidOperationException("内置分析支持JONSWAP、P-M、B谱、ITTC；其他谱请选择旧分析程序，并提供对应EXE。");
+                if (!use_legacy_analysis && built_in_spectrum == 0)
+                {
+                    throw new InvalidOperationException(
+                        "内置分析支持JONSWAP、P-M、B谱、ITTC；其他谱请选择旧分析程序，并提供对应EXE。");
+                }
+
                 status.Text = "正在读取和计算……";
-                var series = await Task.Run(() => WaveSeriesFile.Read(path, channel, mm, rate));
-                var result = legacy
-                    ? await LegacyWaveAnalysis.AnalyzeAsync(series, hs, period, depth, gamma,
-                        new[] { 1, 2, 4, 6, 3, 7, 8, 9 }[index], passes, points, _lifetime.Token)
-                    : await Task.Run(() => WaveAnalysisService.Analyze(series, hs, period, gamma, code, passes, points));
+                WaveSeries series = await Task.Run(() =>
+                    WaveSeriesFile.Read(path, channel, input_is_millimetres, sample_rate));
+
+                WaveAnalysisResult result;
+                if (use_legacy_analysis)
+                {
+                    result = await LegacyWaveAnalysis.AnalyzeAsync(
+                        series, theoretical_height, theoretical_period,
+                        water_depth, gamma, LegacySpectrumCodes[spectrum_index],
+                        smooth_passes, smooth_points, _lifetime.Token);
+                }
+                else
+                {
+                    result = await Task.Run(() =>
+                        WaveAnalysisService.Analyze(
+                            series, theoretical_height, theoretical_period,
+                            gamma, built_in_spectrum,
+                            smooth_passes, smooth_points));
+                }
                 if (IsDisposed) return;
                 _result = result;
                 var information = System.Text.Json.Nodes.JsonNode.Parse(metadata)!.AsObject();
@@ -96,7 +133,7 @@ namespace Page_switching.panel
                 information["UsedSamples"] = result.UsedSamples;
                 information["WaveCount"] = result.WaveCount;
                 _metadata = information.ToJsonString();
-                ShowAnalysisResult(result, legacy, channel, path);
+                ShowAnalysisResult(result, use_legacy_analysis, channel, path);
             }
             catch (Exception ex)
             {

@@ -5,57 +5,171 @@ namespace Page_switching;
 internal sealed record WaveAnalysisResult(double[] Frequencies, double[] Measured, double[] Theoretical,
     IReadOnlyDictionary<string, double> Statistics, int UsedSamples, int WaveCount);
 
+// 内置频谱分析：去均值、Hann 窗、单边 FFT、谱平滑和上跨零波统计。
 internal static class WaveAnalysisService
 {
     internal static WaveAnalysisResult Analyze(WaveSeries series, double height, double period, double gamma,
         int spectrum, int smoothPasses, int smoothPoints)
     {
-        if (series.Values.Length < 64) throw new InvalidOperationException("频谱分析至少需要64个样本。");
-        if (series.Values.Length > 4_194_304) throw new InvalidOperationException("单次分析最多支持4194304个样本。");
-        if (height <= 0 || period <= 0 || gamma <= 0) throw new InvalidOperationException("理论波高、周期和谱峰因子必须大于0。");
-        var n = 1;
-        while (n * 2 <= series.Values.Length) n *= 2;
-        var centered = series.Values.Take(n).ToArray();
-        var mean = centered.Average();
-        if (!double.IsFinite(mean)) throw new InvalidDataException("采样幅值过大，均值计算溢出。");
-        for (var i = 0; i < n; i++) centered[i] -= mean;
-        var input = new Complex[n];
-        double windowEnergy = 0;
-        for (var i = 0; i < n; i++)
+        ValidateInputs(series, height, period, gamma);
+        int sample_count = GetTransformLength(series.Values.Length);
+        double[] centered = series.Values.Take(sample_count).ToArray();
+        double mean = centered.Average();
+        if (!double.IsFinite(mean))
         {
-            var window = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (n - 1));
-            input[i] = centered[i] * window;
-            windowEnergy += window * window;
+            throw new InvalidDataException("采样幅值过大，均值计算溢出。");
         }
+        for (int index = 0; index < sample_count; index++)
+        {
+            centered[index] -= mean;
+        }
+
+        Complex[] input = ApplyHannWindow(centered, out double window_energy);
         Transform(input);
-        var frequencies = new double[n / 2 + 1];
-        var measured = new double[frequencies.Length];
-        var df = 1.0 / (n * series.Interval);
-        for (var i = 0; i < measured.Length; i++)
-        {
-            frequencies[i] = i * df;
-            measured[i] = input[i].Magnitude * input[i].Magnitude * series.Interval / windowEnergy;
-            if (i > 0 && i < n / 2) measured[i] *= 2;
-        }
-        measured[0] = 0;
-        if (measured.Any(x => !double.IsFinite(x))) throw new InvalidDataException("采样幅值过大，谱密度计算溢出。");
-        measured = Smooth(measured, smoothPasses, smoothPoints);
-        var parameters = new IrregularWaveParameters(1, period, height, 0, series.Interval, n,
+
+        double frequency_step = 1.0 / (sample_count * series.Interval);
+        double[] frequencies = CreateFrequencyAxis(input.Length, frequency_step);
+        double[] measured = CreateMeasuredSpectrum(
+            input, series.Interval, window_energy);
+
+        measured = Smooth(
+            measured, smoothPasses, smoothPoints);
+        var parameters = new IrregularWaveParameters(
+            1, period, height, 0, series.Interval, sample_count,
             0, 0, gamma, 0, 0.1, 10, 0, 0, 0, 0, 2, spectrum, 1, 1);
         var density = WaveMakerWaveGenerator.CreateSpectrum(parameters);
-        var theoretical = frequencies.Select(density).ToArray();
-        var waves = GetWaves(centered, series.Interval);
-        var stats = GetStatistics(waves);
-        double Moment(int order) => measured.Select((value, i) => value * Math.Pow(frequencies[i], order) * df).Sum();
-        var m0 = Moment(0);
-        var m1 = Moment(1);
-        var m2 = Moment(2);
-        var peak = Array.IndexOf(measured, measured.Max());
-        stats["Hm0 (m)"] = 4 * Math.Sqrt(m0);
-        stats["Tp (s)"] = peak > 0 ? 1 / frequencies[peak] : 0;
-        stats["Tm01 (s)"] = m1 > 0 ? m0 / m1 : 0;
-        stats["Tm02 (s)"] = m2 > 0 ? Math.Sqrt(m0 / m2) : 0;
-        return new WaveAnalysisResult(frequencies, measured, theoretical, stats, n, waves.Count);
+        double[] theoretical = frequencies.Select(density).ToArray();
+
+        List<(double Height, double Period)> waves =
+            GetWaves(centered, series.Interval);
+        Dictionary<string, double> statistics = GetStatistics(waves);
+        AddSpectrumStatistics(
+            statistics, measured, frequencies, frequency_step);
+
+        return new WaveAnalysisResult(
+            frequencies, measured, theoretical, statistics,
+            sample_count, waves.Count);
+    }
+
+    private static void ValidateInputs(WaveSeries series, double height, double period, double gamma)
+    {
+        if (series.Values.Length < 64)
+        {
+            throw new InvalidOperationException("频谱分析至少需要64个样本。");
+        }
+
+        if (series.Values.Length > 4_194_304)
+        {
+            throw new InvalidOperationException("单次分析最多支持4194304个样本。");
+        }
+
+        if (height <= 0 || period <= 0 || gamma <= 0)
+        {
+            throw new InvalidOperationException("理论波高、周期和谱峰因子必须大于0。");
+        }
+
+    }
+
+    private static int GetTransformLength(int sample_count)
+    {
+        int transform_length = 1;
+        while (transform_length * 2 <= sample_count)
+        {
+            transform_length *= 2;
+        }
+
+        return transform_length;
+    }
+
+    private static Complex[] ApplyHannWindow(double[] values, out double window_energy)
+    {
+        Complex[] input = new Complex[values.Length];
+        window_energy = 0;
+
+        for (int index = 0; index < values.Length; index++)
+        {
+            double window = 0.5 - 0.5
+                * Math.Cos(2 * Math.PI * index / (values.Length - 1));
+
+            input[index] = values[index] * window;
+            window_energy += window * window;
+        }
+
+        return input;
+    }
+
+    private static double[] CreateFrequencyAxis(int sample_count, double frequency_step)
+    {
+        int half_length = sample_count / 2 + 1;
+        double[] frequencies = new double[half_length];
+
+        for (int index = 0; index < frequencies.Length; index++)
+        {
+            frequencies[index] = index * frequency_step;
+        }
+
+        return frequencies;
+    }
+
+    private static double[] CreateMeasuredSpectrum(
+        Complex[] input, double interval, double window_energy)
+    {
+        int half_length = input.Length / 2 + 1;
+        double[] measured = new double[half_length];
+
+        for (int index = 0; index < measured.Length; index++)
+        {
+            double density = input[index].Magnitude
+                * input[index].Magnitude
+                * interval / window_energy;
+
+            // 单边谱除直流和 Nyquist 点外，正频率能量乘 2。
+            if (index > 0 && index < input.Length / 2)
+            {
+                density *= 2;
+            }
+
+            measured[index] = density;
+        }
+
+        measured[0] = 0;
+        if (measured.Any(value => !double.IsFinite(value)))
+        {
+            throw new InvalidDataException("采样幅值过大，谱密度计算溢出。");
+        }
+
+        return measured;
+    }
+
+    private static void AddSpectrumStatistics(
+        Dictionary<string, double> statistics,
+        double[] measured, double[] frequencies, double frequency_step)
+    {
+        double Moment(int order)
+        {
+            double sum = 0;
+            for (int index = 0; index < measured.Length; index++)
+            {
+                sum += measured[index]
+                    * Math.Pow(frequencies[index], order)
+                    * frequency_step;
+            }
+
+            return sum;
+        }
+
+        double moment_zero = Moment(0);
+        double moment_one = Moment(1);
+        double moment_two = Moment(2);
+        int peak_index = Array.IndexOf(measured, measured.Max());
+
+        statistics["Hm0 (m)"] = 4 * Math.Sqrt(moment_zero);
+        statistics["Tp (s)"] = peak_index > 0
+            ? 1 / frequencies[peak_index] : 0;
+        statistics["Tm01 (s)"] = moment_one > 0
+            ? moment_zero / moment_one : 0;
+        statistics["Tm02 (s)"] = moment_two > 0
+            ? Math.Sqrt(moment_zero / moment_two) : 0;
     }
 
     // 基2 FFT，输入长度必须为2的幂。
@@ -91,9 +205,9 @@ internal static class WaveAnalysisService
     {
         if (passes is < 0 or > 20 || points is < 1 or > 101 || points % 2 == 0)
             throw new InvalidOperationException("光滑次数为0–20，点数为1–101的奇数。");
-        for (var pass = 0; pass < passes; pass++)
+        for (int pass = 0; pass < passes; pass++)
         {
-            var prefix = new double[values.Length + 1];
+            double[] prefix = new double[values.Length + 1];
             for (var i = 0; i < values.Length; i++) prefix[i + 1] = prefix[i] + values[i];
             var next = new double[values.Length];
             for (var i = 1; i < values.Length; i++)
