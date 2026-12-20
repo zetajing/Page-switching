@@ -56,23 +56,16 @@ public sealed class WaveHeightMeterClient : IDisposable
         IReadOnlyCollection<int> channels,
         CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (!IPAddress.TryParse(ipAddress, out var address))
-        {
-            throw new InvalidOperationException("请输入有效的 IPv4 或 IPv6 地址。");
-        }
-
-        if (port is < 1 or > 65535)
-        {
-            throw new InvalidOperationException("设备端口必须在 1 到 65535 之间。");
-        }
-
-        var startCommands = _protocol.StartCommands(channels, sampleRateHz);
+        ThrowIfDisposed();
+        IPAddress address = ValidateConnectionParameters(
+            ipAddress, port, sampleRateHz, channels);
+        IReadOnlyList<byte[]> start_commands =
+            _protocol.StartCommands(channels, sampleRateHz);
 
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            ThrowIfDisposed();
             await DisconnectCoreAsync(cancellationToken).ConfigureAwait(false);
 
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
@@ -86,15 +79,15 @@ public sealed class WaveHeightMeterClient : IDisposable
             try
             {
                 await socket.ConnectAsync(new IPEndPoint(address, port), timeout.Token).ConfigureAwait(false);
-                foreach (byte[] command in startCommands)
+                foreach (byte[] command in start_commands)
                 {
                     await SendAllAsync(socket, command, timeout.Token).ConfigureAwait(false);
                 }
 
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+                ThrowIfDisposed();
                 lock (_sync)
                 {
-                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+                    ThrowIfDisposed();
                     _socket = socket;
                     Volatile.Write(ref _connected, 1);
                     _receiveTask = Task.Run(() => ReceiveLoopAsync(socket));
@@ -110,6 +103,31 @@ public sealed class WaveHeightMeterClient : IDisposable
         {
             _lifecycleGate.Release();
         }
+    }
+
+    private static IPAddress ValidateConnectionParameters(
+        string ip_address, int port, int sample_rate_hz,
+        IReadOnlyCollection<int> channels)
+    {
+        if (!IPAddress.TryParse(ip_address, out IPAddress? address))
+        {
+            throw new InvalidOperationException(
+                "请输入有效的 IPv4 或 IPv6 地址。");
+        }
+
+        if (port is < 1 or > 65535)
+        {
+            throw new InvalidOperationException(
+                "设备端口必须在 1 到 65535 之间。");
+        }
+
+        return address;
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(
+            Volatile.Read(ref _disposed) != 0, this);
     }
 
     /// <summary>尝试发送停止命令，关闭连接并等待接收任务退出。</summary>
@@ -195,11 +213,8 @@ public sealed class WaveHeightMeterClient : IDisposable
                     throw new IOException("浪高仪已关闭 TCP 连接。");
                 }
 
-                for (var index = 0; index < bytesRead; index++)
-                {
-                    pending.Add(receiveBuffer[index]);
-                }
-
+                AppendReceivedBytes(
+                    pending, receiveBuffer, bytesRead);
                 ExtractFrames(pending);
             }
         }
@@ -227,6 +242,15 @@ public sealed class WaveHeightMeterClient : IDisposable
             {
                 RaiseConnectionLost(failure);
             }
+        }
+    }
+
+    private static void AppendReceivedBytes(
+        List<byte> pending, byte[] receive_buffer, int bytes_read)
+    {
+        for (int index = 0; index < bytes_read; index++)
+        {
+            pending.Add(receive_buffer[index]);
         }
     }
 
@@ -279,9 +303,11 @@ public sealed class WaveHeightMeterClient : IDisposable
 
     private static int FindHeader(IReadOnlyList<byte> bytes, ReadOnlySpan<byte> header)
     {
-        for (var index = 0; index <= bytes.Count - header.Length; index++)
+        for (int index = 0;
+             index <= bytes.Count - header.Length;
+             index++)
         {
-            var matches = true;
+            bool matches = true;
             for (var headerIndex = 0; headerIndex < header.Length; headerIndex++)
             {
                 if (bytes[index + headerIndex] != header[headerIndex])
@@ -303,10 +329,10 @@ public sealed class WaveHeightMeterClient : IDisposable
     private static async Task SendAllAsync(Socket socket, byte[] payload, CancellationToken cancellationToken)
     {
         // SendAsync 可能只发送部分字节，下一次只发送剩余部分。
-        var offset = 0;
+        int offset = 0;
         while (offset < payload.Length)
         {
-            var sent = await socket.SendAsync(
+            int sent = await socket.SendAsync(
                 payload.AsMemory(offset),
                 SocketFlags.None,
                 cancellationToken).ConfigureAwait(false);

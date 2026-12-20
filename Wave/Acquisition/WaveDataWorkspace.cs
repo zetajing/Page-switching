@@ -7,6 +7,8 @@ namespace Page_switching;
 // 统一管理标定、采集文件和任务索引；各页面共用这一份工作区。
 public sealed class WaveDataWorkspace : IDisposable
 {
+    private const int SUPPORTED_CHANNEL = 1;
+    private const int MAX_CHANNEL = 6;
     private const int FLUSH_INTERVAL_SAMPLES = 50;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
@@ -93,8 +95,13 @@ public sealed class WaveDataWorkspace : IDisposable
     // 采集会话：写入和结束都受同一把锁保护，避免释放正在使用的文件。
     public WaveCaptureManifest StartSession(string deviceAddress, int sampleRateHz, IReadOnlyCollection<int> channels)
     {
-        if (channels.Count != 1 || !channels.Contains(1))
-            throw new NotSupportedException("通道 2–6 的设备协议尚未确认，当前只允许通道 1 实采。");
+        bool is_ch1_only = channels.Count == 1
+            && channels.Contains(SUPPORTED_CHANNEL);
+        if (!is_ch1_only)
+        {
+            throw new NotSupportedException(
+                "通道 2–6 的设备协议尚未确认，当前只允许通道 1 实采。");
+        }
         lock (_gate)
         {
             if (_activeManifest is not null)
@@ -112,7 +119,7 @@ public sealed class WaveDataWorkspace : IDisposable
                 DeviceAddress = deviceAddress,
                 StartedAt = DateTimeOffset.Now,
                 SampleRateHz = sampleRateHz,
-                Channels = [1],
+                Channels = [SUPPORTED_CHANNEL],
                 CalibrationVersion = _profiles.TryGetValue(1, out var profile) ? profile.Version : "",
                 CsvPath = Path.Combine(folder, "samples.csv")
             };
@@ -224,7 +231,8 @@ public sealed class WaveDataWorkspace : IDisposable
     public IReadOnlyList<WaveCaptureManifest> ListSessions()
     {
         var sessions = new List<WaveCaptureManifest>();
-        string directory = Path.Combine(RootDirectory, "sessions");
+        string directory = Path.Combine(
+            RootDirectory, "sessions");
         if (!Directory.Exists(directory))
         {
             return sessions;
@@ -526,7 +534,10 @@ public sealed class WaveDataWorkspace : IDisposable
     private static string Format(double value) => value.ToString("R", CultureInfo.InvariantCulture);
     private static void ValidateChannel(int channel)
     {
-        if (channel is < 1 or > 6) throw new ArgumentOutOfRangeException(nameof(channel));
+        if (channel is < SUPPORTED_CHANNEL or > MAX_CHANNEL)
+        {
+            throw new ArgumentOutOfRangeException(nameof(channel));
+        }
     }
 
     private static void SaveManifest(WaveCaptureManifest manifest) =>

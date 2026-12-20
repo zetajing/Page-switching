@@ -6,8 +6,11 @@ namespace Page_switching.panel
 {
     public partial class Wave_Height_Meter : UserControl
     {
-        private const int PreviewCapacity = 1000;
-        private readonly List<double> _previewSamples = new(PreviewCapacity);
+        private const int PREVIEW_CAPACITY = 1000;
+        private const int DEFAULT_PORT = 502;
+        private const int DEFAULT_SAMPLE_RATE_HZ = 50;
+        private const int DEFAULT_SAMPLE_LIMIT = 4096;
+        private readonly List<double> _previewSamples = new(PREVIEW_CAPACITY);
         private readonly CancellationTokenSource _lifetimeCancellation = new();
         private WaveDataWorkspace? _workspace;
         private WaveCaptureManifest? _lastSession;
@@ -46,11 +49,23 @@ namespace Page_switching.panel
 
         private void LoadSettings()
         {
-            _ipAddressInput.Text = ReadSetting("WaveHeightMeterIp", "192.168.0.7");
-            SetNumericValue(_portInput, ReadIntegerSetting("WaveHeightMeterPort", 502));
-            SetNumericValue(_sampleRateInput, ReadIntegerSetting("WaveHeightMeterSampleRateHz", 50));
-            _sampleRateLabel.Text = $"CH1 · {_sampleRateInput.Value:0} Hz";
-            SetNumericValue(_sampleLimitInput, ReadIntegerSetting("WaveHeightMeterSampleCount", 4096));
+            _ipAddressInput.Text =
+                ReadSetting("WaveHeightMeterIp", "192.168.0.7");
+            SetNumericValue(
+                _portInput,
+                ReadIntegerSetting("WaveHeightMeterPort", DEFAULT_PORT));
+            SetNumericValue(
+                _sampleRateInput,
+                ReadIntegerSetting(
+                    "WaveHeightMeterSampleRateHz",
+                    DEFAULT_SAMPLE_RATE_HZ));
+            _sampleRateLabel.Text =
+                $"CH1 · {_sampleRateInput.Value:0} Hz";
+            SetNumericValue(
+                _sampleLimitInput,
+                ReadIntegerSetting(
+                    "WaveHeightMeterSampleCount",
+                    DEFAULT_SAMPLE_LIMIT));
         }
 
         private async void ConnectButton_Click(object? sender, EventArgs e)
@@ -87,14 +102,21 @@ namespace Page_switching.panel
             try
             {
                 string ip_address = _ipAddressInput.Text.Trim();
-                string device_address = ip_address + ":" + _portInput.Value;
-                int sample_rate_hz = decimal.ToInt32(_sampleRateInput.Value);
+                int port = decimal.ToInt32(_portInput.Value);
+                int sample_rate_hz =
+                    decimal.ToInt32(_sampleRateInput.Value);
                 int[] channels = { 1 };
+                string device_address =
+                    ip_address + ":" + port;
 
                 // 先创建本地记录，再启动设备，避免首帧到达时采集文件尚未就绪。
                 _lastSession = _workspace?.StartSession(device_address, sample_rate_hz, channels);
-                int port = decimal.ToInt32(_portInput.Value);
-                await client.ConnectAsync(ip_address, port, sample_rate_hz, channels, _lifetimeCancellation.Token);
+                await client.ConnectAsync(
+                    ip_address,
+                    port,
+                    sample_rate_hz,
+                    channels,
+                    _lifetimeCancellation.Token);
 
                 if (!IsDisposed)
                 {
@@ -299,7 +321,7 @@ namespace Page_switching.panel
 
             // 只移除预览中的旧点，采集文件保留完整记录。
             _previewSamples.Add(preview_value);
-            if (_previewSamples.Count > PreviewCapacity)
+            if (_previewSamples.Count > PREVIEW_CAPACITY)
             {
                 _previewSamples.RemoveAt(0);
             }
@@ -309,8 +331,11 @@ namespace Page_switching.panel
             double sample_interval_seconds = 1.0 / sample_rate_hz;
             _waveformPreview.UnitText = preview_unit;
             _waveformPreview.SetSamples(_previewSamples, sample_interval_seconds);
-            _chartStatusLabel.Text = $"累计收到 {_totalSamplesReceived:N0} 点 · 显示最近 {PreviewCapacity:N0} 点";
-            if (!_autoStopping && _totalSamplesReceived >= _sampleLimitInput.Value)
+            _chartStatusLabel.Text =
+                $"累计收到 {_totalSamplesReceived:N0} 点 · 显示最近 {PREVIEW_CAPACITY:N0} 点";
+            bool reached_sample_limit =
+                _totalSamplesReceived >= _sampleLimitInput.Value;
+            if (!_autoStopping && reached_sample_limit)
             {
                 _autoStopping = true;
                 DisconnectButton_Click(this, EventArgs.Empty);
