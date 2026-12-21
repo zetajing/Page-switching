@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_ManualAxisDiagnostic" Id="{5E6D951B-E104-4C65-89F0-9E15CE04E034}">
+    <Declaration><![CDATA[{attribute 'pack_mode' := '1'}
+TYPE ST_ManualAxisDiagnostic :
+STRUCT
+    xMoving : BOOL; // 仅 I/O 有效时发布 NC 实际运动状态。
+    xFeedbackValid : BOOL; // NC I/O 有效时为 TRUE，只有此时才能判断是否运动。
+    nJogBlockReason : UINT; // 首个点动阻止原因，0 表示未发现当前阻止条件；编号见单轴块。
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

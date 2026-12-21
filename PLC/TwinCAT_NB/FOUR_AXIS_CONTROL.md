@@ -3,10 +3,18 @@
 > **2026-12-21 模拟工程 B 基线**
 > 统一入口为仓库根目录的 `Page switching.sln`，也可独立打开本目录的 `TwinCAT_NB.sln`。外部同名工程仅供备份。
 > 本版 Task1、NC SAF 和 NC SVB 均为 2 ms。Task1 绑定 CPU 1，优先级 8。NC 绑定 CPU 0。四轴均为模拟模式，MAIN 固定给出运行许可，仅用于模拟调试。
-> 普通回原使用 MC_Direct。模式二默认关闭，速度来自 ST_AxisConfig.lrHomeVelocity。当前只有基础监控帧，未发布 stManualDiagnostics。
+> 普通回原使用 MC_Direct。模式二默认关闭，速度来自 ST_AxisConfig.lrHomeVelocity。基础监控帧仍为 164 字节。
 > 下文为迁移前工程 A 的设计记录。任务、回原、控制接口和诊断差异以本版工程文件为准。
 
 当前实现参考 `PLC-2M-20241113（60分钟）\PLC-2M-20241113（60分钟）\TwinCAT Project1\setpositionGen` 的位置表、首点定位及 2 ms 外部给定流程。参考工程未修改。PC 先读取四轴实际配置并预检整表，合格后才将四轴位置点的所有段下发到独立接收区，全部段确认后单独请求 PLC 统一拼接，完整表拼好后才允许启动。
+
+## 手动页诊断
+
+在工程 B 基线上追加独立符号 GVL_HMI.stManualDiagnostics，版本 1，共 24 字节。帧头 8 字节，依次为版本、长度和基础帧心跳。其后按轴号排列，每轴 4 字节，包含实际运动位、反馈有效位和点动阻止原因码。反馈无效时将运动位清为 FALSE，不能据此判断轴已停稳。
+
+FB_AxisControl 最后调用 UpdateManualDiagnostics，只记录首个原因，0 表示没有提示。FB_HmiFeedback 在四轴执行完后发布。手动页核对版本、长度及心跳再合并。
+
+在 TwinCAT RT (x64) 编译结果中，ST_AxisAds 由 56 字节增至 64 字节。原 20 个字段偏移不变，新增 xFeedbackValid 和 nJogBlockReason 的字节偏移分别为 56 和 58。整块读取该结构的外部工具需核对读取长度和数组步长。已部署的旧工程 B 仍只发布基础帧。
 
 ## PLC 程序划分
 

@@ -43,6 +43,12 @@
     <Compile Include="POUs\ManualControl_手动控制\FB_AxisCommandGate.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="DUTs\ST_ManualAxisDiagnostic.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="DUTs\ST_ManualDiagnostics.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="GVLs\GVL_HMI.TcGVL">
       <SubType>Code</SubType>
       <LinkAlways>true</LinkAlways>

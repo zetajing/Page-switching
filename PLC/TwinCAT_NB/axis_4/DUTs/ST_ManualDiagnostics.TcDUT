@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_ManualDiagnostics" Id="{5A76B3BC-A899-4FD3-B854-7FD4976BC1C4}">
+    <Declaration><![CDATA[{attribute 'pack_mode' := '1'}
+TYPE ST_ManualDiagnostics :
+STRUCT
+    // 独立手动诊断帧，布局版本 1 共 24 字节，每轴 4 字节。
+    nVersion : UINT;
+    nByteSize : UINT;
+    udiHeartbeat : UDINT; // 来自本扫描已发布的 stMonitor.udiHeartbeat。
+    Axis1 : ST_ManualAxisDiagnostic;
+    Axis2 : ST_ManualAxisDiagnostic;
+    Axis3 : ST_ManualAxisDiagnostic;
+    Axis4 : ST_ManualAxisDiagnostic;
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

@@ -167,6 +167,30 @@ FOR i := 1 TO 4 DO
     GVL_HMI.stMonitor.xAxisFault := GVL_HMI.stMonitor.xAxisFault
         OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
 END_FOR
+
+// 7. 手动诊断与原监控帧分开发布，沿用本扫描已更新的反馈心跳。
+GVL_HMI.stManualDiagnostics.nVersion := 1;
+GVL_HMI.stManualDiagnostics.nByteSize := SIZEOF(GVL_HMI.stManualDiagnostics);
+PublishManualAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis1);
+PublishManualAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis2);
+PublishManualAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis3);
+PublishManualAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis4);
+GVL_HMI.stManualDiagnostics.udiHeartbeat := GVL_HMI.stMonitor.udiHeartbeat;
 ]]></ST></Implementation>
+    <Method Name="PublishManualAxis" Id="{5669E01B-2F3F-4548-9A3E-E0C5183CC1D2}">
+      <Declaration><![CDATA[METHOD PRIVATE PublishManualAxis
+VAR_IN_OUT CONSTANT
+    AxisData : ST_AxisAds;
+END_VAR
+VAR_IN_OUT
+    AxisFeedback : ST_ManualAxisDiagnostic;
+END_VAR
+]]></Declaration>
+      <Implementation><ST><![CDATA[// I/O 无效时保留原因码，运动位只取有效的 NC 实际反馈。
+AxisFeedback.xFeedbackValid := AxisData.xFeedbackValid;
+AxisFeedback.xMoving := AxisData.xFeedbackValid AND AxisData.xMotorRun;
+AxisFeedback.nJogBlockReason := AxisData.nJogBlockReason;
+]]></ST></Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

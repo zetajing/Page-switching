@@ -14,6 +14,7 @@ VAR_GLOBAL
     nPointCount : UDINT; // PLC 发布的目标单轴总点数，不表示接收或执行进度。
     xDataReady : BOOL; // PLC 发布的整表拼接完成标志，不表示数值校验或首点定位完成。
     xTrajectoryBusy : BOOL; // PLC 发布的轨迹占轴标志，含校验、定位、执行和退出阶段。
+    stManualDiagnostics : ST_ManualDiagnostics; // 手动页单独读取，保留 stMonitor 原有的 164 字节布局。
 END_VAR]]></Declaration>
   </GVL>
 </TcPlcObject>

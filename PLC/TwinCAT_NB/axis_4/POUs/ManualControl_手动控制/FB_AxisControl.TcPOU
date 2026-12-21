@@ -162,6 +162,9 @@ END_IF
 Data.xError := Axis.Status.Error OR fbPower.Error OR fbStop.Error
     OR fbHome.Error OR fbJog.Error OR fbReset.Error OR reference_home.Error OR offset_move.Error
     OR (sensor_home.error_id <> 0);
+
+// 10. 运动指令和实际反馈都已处理完，最后为手动页生成诊断。
+UpdateManualDiagnostics();
 ]]></ST></Implementation>
     <Method Name="UpdateSensorHome" Id="{A4F2BF71-D25C-43CD-820B-E091BBF109C7}">
       <Declaration><![CDATA[METHOD PRIVATE UpdateSensorHome]]></Declaration>
@@ -200,6 +203,46 @@ reference_home(Axis := Axis,
     Execute := sensor_home.is_reset_reference OR sensor_home.is_set_reference,
     HomingMode := SEL(sensor_home.is_reset_reference, MC_Direct, MC_ResetCalibration),
     Position := 0);
+]]></ST></Implementation>
+    </Method>
+    <Method Name="UpdateManualDiagnostics" Id="{161140A7-6422-4BE1-9C75-486695C76E31}">
+      <Declaration><![CDATA[METHOD PRIVATE UpdateManualDiagnostics]]></Declaration>
+      <Implementation><ST><![CDATA[// 仅写诊断字段。多个条件同时出现时，只显示从上到下的第一项。
+Data.xFeedbackValid := NOT Axis.Status.IoDataInvalid;
+Data.nJogBlockReason := 0;
+
+// MAIN 将运行许可与控制权合成 xPermit。这里单独检查控制权，便于区分原因 3 和 4。
+IF NOT Data.xFeedbackValid THEN
+    Data.nJogBlockReason := 1; // NC 反馈无效。
+ELSIF Axis.Status.Error THEN
+    Data.nJogBlockReason := 2; // NC 轴报警。
+ELSIF NOT GVL_control.xCanCommand THEN
+    Data.nJogBlockReason := 3; // 当前无控制权。
+ELSIF NOT xPermit THEN
+    Data.nJogBlockReason := 4; // 运行许可未满足。
+ELSIF NOT xConfigValid THEN
+    Data.nJogBlockReason := 5; // 运动参数无效。
+ELSIF xGroupBusy OR Axis.Status.ExtSetPointGenEnabled THEN
+    Data.nJogBlockReason := 6; // 轨迹或外部给定占用。
+ELSIF xPositiveLimit OR xNegativeLimit THEN
+    Data.nJogBlockReason := 7; // 硬限位优先于它引起的停车提示。
+ELSIF NOT fbPower.Status THEN
+    Data.nJogBlockReason := 8; // 轴尚未使能。
+ELSIF xStopRequest OR fbStop.Busy THEN
+    Data.nJogBlockReason := 9; // 已请求停车或停止锁还未释放。
+ELSIF fbReset.Busy OR Data.reset THEN
+    Data.nJogBlockReason := 10; // 复位中。
+ELSIF fbHome.Busy OR Data.gohome OR is_sensor_home_active THEN
+    Data.nJogBlockReason := 11; // 回原占用本轴，包括传感器寻原。
+ELSIF NOT xJogArmed THEN
+    Data.nJogBlockReason := 12; // 先松开两个点动按钮。
+ELSIF Data.jogz AND Data.jogf THEN
+    Data.nJogBlockReason := 13; // 同时请求正反方向。
+ELSIF (Data.jogz OR Data.jogf) AND NOT xJogSpeedValid THEN
+    Data.nJogBlockReason := 14; // 有方向请求时才提示速度无效。
+ELSIF (Data.jogz AND NOT fbPower.Enable_Positive) OR (Data.jogf AND NOT fbPower.Enable_Negative) THEN
+    Data.nJogBlockReason := 15; // 请求方向已到位置边界。
+END_IF
 ]]></ST></Implementation>
     </Method>
   </POU>

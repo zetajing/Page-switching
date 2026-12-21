@@ -1,4 +1,5 @@
 """执行 PLC 手动诊断分支与发布逻辑，核对原因码、有效性和四轴对应。"""
+from copy import deepcopy
 from pathlib import Path
 import re
 from types import SimpleNamespace as NS
@@ -24,18 +25,19 @@ class SimulationFeedbackChecks(unittest.TestCase):
                              "stManualDiagnostics" in declaration)
 
 
-@unittest.skipUnless((AXIS_PROJECT / "DUTs/ST_ManualDiagnostics.TcDUT").exists(),
-                     "工程 B 未包含扩展手动诊断帧，保留原工程的诊断用例")
 class ManualDiagnosticsChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         axis = ET.parse(AXIS_PROJECT / "POUs/ManualControl_手动控制/FB_AxisControl.TcPOU")
         source = axis.findtext("./POU/Implementation/ST")
-        # 提取真实手动许可及原因分支，运动块的状态在测试里作为输入。
-        permit = re.search(r"\bxPermit := .*?;", source)[0]
+        # 先执行 B 版原有的许可、按钮释放和速度检查，再读取独立诊断方法。
         common = extract_manual_permission(source)
-        jog = source[source.index("IF NOT xManual OR fbHome.Busy"):source.index("// 8. jogz 正向")]
-        cls.program = StBranch(without_comments(permit + "\n" + common + jog))
+        jog = source[source.index("IF NOT xManual OR fbHome.Busy"):source.index("IF is_sensor_home_active THEN")]
+        cls.program = StBranch(without_comments(common + "\n" + jog))
+        if not without_comments(source).strip().endswith("UpdateManualDiagnostics();"):
+            raise AssertionError("单轴块应在完成控制和反馈后调用手动诊断")
+        diagnostic = axis.findtext("./POU/Method[@Name='UpdateManualDiagnostics']/Implementation/ST")
+        cls.diagnose = StBranch(without_comments(diagnostic))
         feedback = ET.parse(AXIS_PROJECT / "POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
         source = feedback.findtext("./POU/Implementation/ST")
         cls.publish = StBranch(without_comments(source[source.index("// 7. 手动诊断"):]))
@@ -47,21 +49,37 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         return dict(
             Data=NS(jogz=True, jogf=False, gohome=False, reset=False, lrJogSpeed=1),
             Axis=NS(Status=NS(Error=False, IoDataInvalid=False, ExtSetPointGenEnabled=False)),
-            Config=NS(lrMaxVelocity=2), xMotionPermit=True, xCanCommand=True,
+            Config=NS(lrMaxVelocity=2), xPermit=True, GVL_control=NS(xCanCommand=True),
             xGroupBusy=False, xConfigValid=True, is_sensor_home_active=False,
             xPositiveLimit=False, xNegativeLimit=False, xStopRequest=False, xJogArmed=True,
             fbPower=NS(Status=True, Enable_Positive=True, Enable_Negative=True),
             fbStop=NS(Busy=False), fbReset=NS(Busy=False), fbHome=NS(Busy=False),
         )
 
+    def scan(self, values):
+        self.program.run(values)
+        self.diagnose.run(values)
+
+    def test_diagnostics_do_not_change_motion_during_limit_release(self):
+        values = self.fixture()
+        values.update(xNegativeLimit=True, is_sensor_home_active=True)
+        self.program.run(values)
+        self.assertTrue(values["xManual"])
+        self.assertFalse(values["xJogArmed"])
+        before = deepcopy(values)
+        self.diagnose.run(values)
+        before["Data"].xFeedbackValid = True
+        before["Data"].nJogBlockReason = 7
+        self.assertEqual(before, values)
+
     def test_block_reason_codes_and_manual_permission(self):
         cases = (
             (0, {}),
             (1, {"Axis.Status.IoDataInvalid": True}),
             (2, {"Axis.Status.Error": True}),
-            (3, {"xCanCommand": False}),
-            (3, {"xCanCommand": False, "xMotionPermit": False}),
-            (4, {"xMotionPermit": False}),
+            (3, {"GVL_control.xCanCommand": False, "xPermit": False, "xStopRequest": True}),
+            (3, {"GVL_control.xCanCommand": False, "xPermit": False, "fbPower.Status": False}),
+            (4, {"xPermit": False}),
             (5, {"xConfigValid": False}),
             (6, {"xGroupBusy": True}),
             (6, {"Axis.Status.ExtSetPointGenEnabled": True}),
@@ -76,6 +94,7 @@ class ManualDiagnosticsChecks(unittest.TestCase):
             (11, {"is_sensor_home_active": True}),
             (12, {"xJogArmed": False}),
             (13, {"Data.jogf": True}),
+            (14, {"Data.lrJogSpeed": 0}),
             (14, {"Data.lrJogSpeed": 3}),
             (15, {"fbPower.Enable_Positive": False}),
             (15, {"Data.jogz": False, "Data.jogf": True, "fbPower.Enable_Negative": False}),
@@ -92,7 +111,7 @@ class ManualDiagnosticsChecks(unittest.TestCase):
                     for member in parts[1:-1]:
                         target = getattr(target, member)
                     setattr(target, parts[-1], value)
-                self.program.run(values)
+                self.scan(values)
                 self.assertEqual(values["Data"].nJogBlockReason, code)
                 self.assertEqual(values["Data"].xFeedbackValid, code != 1)
                 self.assertEqual(values["xManual"], not 1 <= code <= 10)
@@ -102,16 +121,20 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         values["Data"].jogz = False
         values["Data"].lrJogSpeed = 0
         values["fbPower"].Enable_Positive = False
-        self.program.run(values)
+        self.scan(values)
         self.assertEqual(values["Data"].nJogBlockReason, 0)
 
         values["xStopRequest"] = True
-        self.program.run(values)
+        self.scan(values)
         self.assertEqual(values["Data"].nJogBlockReason, 9)
 
         values["Axis"].Status.IoDataInvalid = True
-        self.program.run(values)
+        self.scan(values)
         self.assertEqual(values["Data"].nJogBlockReason, 1)
+        values["Axis"].Status.IoDataInvalid = False
+        values["xStopRequest"] = False
+        self.scan(values)
+        self.assertEqual(values["Data"].nJogBlockReason, 0)
 
     def test_frame_layout_and_publish_all_axes(self):
         def fields(name):
