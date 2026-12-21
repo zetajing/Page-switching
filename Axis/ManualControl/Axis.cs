@@ -41,6 +41,7 @@ public sealed class Axis
     // 只有共享服务读取完一帧后才替换反馈，页面不直接改轴状态。
     internal void UpdateSnapshot(AxisSnapshot snapshot)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
         lock (_snapshotLock)
         {
             _snapshot = snapshot;

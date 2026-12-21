@@ -46,10 +46,13 @@ public sealed class AxisSnapshot
             return this;
         }
 
-        return new AxisSnapshot(AxisNumber)
-        {
-            StatusText = FeedbackExpiredText
-        };
+        return CreateExpiredSnapshot();
     }
+
+    // 过期时只返回安全的占位快照，避免页面继续把旧位置当作实时反馈。
+    private AxisSnapshot CreateExpiredSnapshot() => new(AxisNumber)
+    {
+        StatusText = FeedbackExpiredText
+    };
 }
 

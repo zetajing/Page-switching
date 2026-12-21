@@ -150,7 +150,8 @@ namespace Page_switching
             var stopRequestVersion = _stopRequestVersion;
             try
             {
-                var snapshots = await _axisService.ReadSnapshotAsync(_lifetimeCancellation.Token);
+                IReadOnlyList<AxisSnapshot> snapshots =
+                    await _axisService.ReadSnapshotAsync(_lifetimeCancellation.Token);
                 if (IsDisposed || _lifetimeCancellation.IsCancellationRequested)
                 {
                     return;
@@ -186,9 +187,10 @@ namespace Page_switching
         // 更新四根轴的位置指示、状态文字和限位信号灯。
         private void UpdateAxisOverview(IReadOnlyList<AxisSnapshot> snapshots)
         {
-            for (var index = 0; index < _positionIndicators.Length; index++)
+            bool is_connected = _axisService.IsConnected;
+            for (int index = 0; index < _positionIndicators.Length; index++)
             {
-                var snapshot = index < snapshots.Count
+                AxisSnapshot snapshot = index < snapshots.Count
                     ? snapshots[index].ForDisplay()
                     : new AxisSnapshot(index + 1);
                 _positionIndicators[index].Update(
@@ -199,13 +201,12 @@ namespace Page_switching
                     _axisService.IsConnected);
                 _statusLabels[index].Text = GetAxisStatusText(snapshot);
                 _statusLabels[index].ForeColor = GetStatusColor(snapshot);
-                var connected = _axisService.IsConnected;
                 UpdateSignalLamp(_negativeLimitLamps[index], "负限位",
-                    connected && snapshot.NegativeLimitAvailable ? snapshot.NegativeLimit : null, UiPalette.Warning);
+                    is_connected && snapshot.NegativeLimitAvailable ? snapshot.NegativeLimit : null, UiPalette.Warning);
                 UpdateSignalLamp(_originLamps[index], "原点",
-                    connected ? snapshot.OriginSignal : null, UiPalette.Success);
+                    is_connected ? snapshot.OriginSignal : null, UiPalette.Success);
                 UpdateSignalLamp(_positiveLimitLamps[index], "正限位",
-                    connected && snapshot.PositiveLimitAvailable ? snapshot.PositiveLimit : null, UiPalette.Warning);
+                    is_connected && snapshot.PositiveLimitAvailable ? snapshot.PositiveLimit : null, UiPalette.Warning);
             }
         }
 
