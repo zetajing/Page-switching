@@ -103,31 +103,55 @@ public sealed class WaveformGeneratorService : IDisposable
     public Task<WaveformGenerationResult> GenerateRegularAsync(
         RegularWaveParameters parameters,
         string outputPath,
-        CancellationToken cancellationToken) =>
-        CurrentMode == WaveformGeneratorMode.LegacyExe
-            ? GenerateLegacyAsync(parameters, null, outputPath, cancellationToken)
-            : CurrentMode == WaveformGeneratorMode.WaveMaker
-            ? GenerateBuiltInAsync(
+        CancellationToken cancellationToken)
+    {
+        WaveformGeneratorMode mode = CurrentMode;
+        if (mode == WaveformGeneratorMode.LegacyExe)
+        {
+            return GenerateLegacyAsync(parameters, null, outputPath, cancellationToken);
+        }
+
+        if (mode == WaveformGeneratorMode.WaveMaker)
+        {
+            return GenerateBuiltInAsync(
                 () => WaveMakerWaveGenerator.GenerateRegular(parameters),
                 outputPath,
                 parameters.TimeStep,
-                cancellationToken)
-            : GenerateAsync(BuildRegularParameterFile(parameters, outputPath), outputPath, cancellationToken);
+                cancellationToken);
+        }
+
+        return GenerateAsync(
+            BuildRegularParameterFile(parameters, outputPath),
+            outputPath,
+            cancellationToken);
+    }
 
     // 根据不规则波参数生成波形，并按当前方式写出 CSV 文件。
     public Task<WaveformGenerationResult> GenerateIrregularAsync(
         IrregularWaveParameters parameters,
         string outputPath,
-        CancellationToken cancellationToken) =>
-        CurrentMode == WaveformGeneratorMode.LegacyExe
-            ? GenerateLegacyAsync(null, parameters, outputPath, cancellationToken)
-            : CurrentMode == WaveformGeneratorMode.WaveMaker
-            ? GenerateBuiltInAsync(
+        CancellationToken cancellationToken)
+    {
+        WaveformGeneratorMode mode = CurrentMode;
+        if (mode == WaveformGeneratorMode.LegacyExe)
+        {
+            return GenerateLegacyAsync(null, parameters, outputPath, cancellationToken);
+        }
+
+        if (mode == WaveformGeneratorMode.WaveMaker)
+        {
+            return GenerateBuiltInAsync(
                 () => WaveMakerWaveGenerator.GenerateIrregular(parameters),
                 outputPath,
                 parameters.TimeStep,
-                cancellationToken)
-            : GenerateAsync(BuildIrregularParameterFile(parameters, outputPath), outputPath, cancellationToken);
+                cancellationToken);
+        }
+
+        return GenerateAsync(
+            BuildIrregularParameterFile(parameters, outputPath),
+            outputPath,
+            cancellationToken);
+    }
 
     // 使用内置 WaveMaker 算法生成采样点并保存为 CSV。
     private async Task<WaveformGenerationResult> GenerateLegacyAsync(RegularWaveParameters? regular,
@@ -141,8 +165,14 @@ public sealed class WaveformGeneratorService : IDisposable
         string[] prefix;
         if (regular is { } r)
         {
-            var theory = r.TheoryCode switch { 1 => 1, 3 => 4, 4 => 2, 5 => 3,
-                _ => throw new InvalidOperationException("旧程序不提供独立的二阶Stokes选项，请选择线性、流函数、椭圆余弦或孤立波。") };
+            var theory = r.TheoryCode switch
+            {
+                1 => 1,
+                3 => 4,
+                4 => 2,
+                5 => 3,
+                _ => throw new InvalidOperationException("旧程序不提供独立的二阶Stokes选项，请选择线性、流函数、椭圆余弦或孤立波。")
+            };
             prefix = [Format(r.WaterDepth), Format(r.Period), Format(r.WaveHeight), "90", "0.1", "10", "0", "0", "1", "0", "0", "0", "0",
                 Format(step), count.ToString(CultureInfo.InvariantCulture), Format(r.CharacteristicFrequency), Format(r.CharacteristicPeriod),
                 theory.ToString(CultureInfo.InvariantCulture), "1", r.SideCode.ToString(CultureInfo.InvariantCulture), "W3"];
@@ -164,8 +194,14 @@ public sealed class WaveformGeneratorService : IDisposable
             await LegacyProgramRunner.RunAsync("WP-5-6.exe", "BasicParameters.dat",
                 work => [.. prefix, Path.Combine(work, "output.csv")], destination, token);
             var result = LegacyWaveSignal.Read(destination);
-            return new WaveformGenerationResult { OutputPath = destination, Samples = result.Displacement,
-                Elapsed = watch.Elapsed, Unit = "mm", SampleInterval = result.Interval };
+            return new WaveformGenerationResult
+            {
+                OutputPath = destination,
+                Samples = result.Displacement,
+                Elapsed = watch.Elapsed,
+                Unit = "mm",
+                SampleInterval = result.Interval
+            };
         }
         finally { _operationGate.Release(); }
     }
