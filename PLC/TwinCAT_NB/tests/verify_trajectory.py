@@ -114,7 +114,7 @@ class TrajectoryChecks(unittest.TestCase):
             if path.suffix in (".TcPOU", ".TcDUT", ".TcGVL", ".TcTTO"):
                 ET.parse(path)
                 self.assertIn(path.relative_to(PLC).as_posix(), includes)
-        task = ET.parse(PLC / "PlcTask.TcTTO")
+        task = ET.parse(PLC / "Task1.TcTTO")
         system = ET.parse(ROOT / "TwinCAT_NB.tsproj")
         self.assertEqual(task.findtext(".//CycleTime"), "2000")
         # 一个工程可有多个系统任务，必须检查 PLC 上下文实际绑定的任务。
@@ -124,12 +124,27 @@ class TrajectoryChecks(unittest.TestCase):
         bound_task = system.find(f".//System/Tasks/Task[@Id='{bound_id}']")
         self.assertIsNotNone(bound_task, f"PLC 绑定的系统任务不存在：{bound_otcid}")
         self.assertEqual(bound_task.get("CycleTime"), "20000")
-        self.assertEqual(bound_task.get("Priority"), "7")
+        self.assertEqual(bound_task.get("Priority"), "8")
         self.assertEqual(system.find(".//SafTask").get("CycleTime"), "20000")
         self.assertEqual(system.findtext(".//Contexts/Context/CycleTime"), "2000000")
-        self.assertEqual(task.findtext(".//Priority"), "7")
-        self.assertEqual(system.findtext(".//Contexts/Context/Priority"), "7")
-        self.assertEqual(system.find(".//TaskPouOid").get("Prio"), "7")
+        self.assertEqual(task.findtext(".//Priority"), "8")
+        self.assertEqual(system.findtext(".//Contexts/Context/Priority"), "8")
+        self.assertEqual(system.find(".//TaskPouOid").get("Prio"), "8")
+
+    def test_simulation_and_core_assignment(self):
+        system = ET.parse(ROOT / "TwinCAT_NB.tsproj")
+        axes = system.findall(".//Axis[@AxisType]")
+        self.assertEqual([axis.get("Id") for axis in axes], ["1", "2", "3", "4"])
+        for axis in axes:
+            self.assertEqual(axis.get("SimulationMode"), "true")
+        self.assertEqual(system.find(".//System/Settings").get("MaxCpus"), "2")
+        self.assertEqual(system.find(".//System/Tasks/Task[Name='Task1']").get("Affinity"), "#x00000002")
+        self.assertEqual(system.find(".//PlcAuxTask").get("Affinity"), "#x00000002")
+        for name, priority in (("SafTask", "4"), ("SvbTask", "6")):
+            task = system.find(".//" + name)
+            self.assertEqual(task.get("Affinity"), "#x00000001")
+            self.assertEqual(task.get("CycleTime"), "20000")
+            self.assertEqual(task.get("Priority"), priority)
 
     def test_control_block_nesting(self):
         # 只检查控制结构配对，不将此结果当作 ST 编译成功。

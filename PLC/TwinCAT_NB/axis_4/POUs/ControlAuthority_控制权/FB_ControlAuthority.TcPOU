@@ -1,9 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
-  <POU Name="FB_ControlAuthority" Id="{9270AB05-B370-44A3-9D02-4FCF92386078}" SpecialFunc="None">
+  <POU Name="FB_ControlAuthority" Id="{9270ab05-b370-44a3-9d02-4fcf92386078}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_ControlAuthority
 VAR_INPUT
     xMotionBusy : BOOL; // 含实际运动、轨迹占用、轴块 Busy，不仅看造波运行位。
+    xFeedbackInvalid : BOOL; // I/O 故障只在轴仍使能时阻止交接，未使能时可申请和释放。
 END_VAR
 VAR
     nOwner : UINT; // 私有持有者，启动 0；GVL_control.nOwner 只是只读发布副本。
@@ -19,10 +20,11 @@ VAR
     j : INT; // 当前站手动命令的轴索引，范围 1～4。
     nReply : UINT; // 本次仲裁应答码：1 成功、2 锁定、4 离线、5 非持有者、6 优先级、7 无效请求。
 END_VAR]]></Declaration>
-    <Implementation><ST><![CDATA[nOldOwner := nOwner;
+    <Implementation>
+      <ST><![CDATA[nOldOwner := nOwner;
 xResetCommands := FALSE;
 FOR i := 1 TO 3 DO
-    IF GVL_control.aStation[i].udiHeartbeat <> aLastHeartbeat[i] THEN axSeenHeartbeat[i] := TRUE; END_IF
+    IF GVL_control.aStation[i].udiHeartbeat <> aLastHeartbeat[i] THEN axSeenHeartbeat[i] := TRUE; END_IF//3s判断是否离线
     aTimeout[i](IN := GVL_control.aStation[i].udiHeartbeat = aLastHeartbeat[i], PT := T#3S);
     aLastHeartbeat[i] := GVL_control.aStation[i].udiHeartbeat;
     GVL_control.aStation[i].xOnline := axSeenHeartbeat[i] AND NOT aTimeout[i].Q;
@@ -30,8 +32,8 @@ END_FOR
 // 纯软件申请：三站均可申请，由在线状态、运行锁和站号优先级决定结果。
 
 // 一份联锁：有运动占用，或 I/O 故障且轴仍使能时，禁止交接。
-// 使用 MAIN 本扫描汇总的 I/O 状态，只有故障且轴仍使能才锁住交接。
-xLocked := xMotionBusy OR (GVL_control.xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
+// I/O 故障本身不锁控制权；基础轴块仍独立禁止故障下的新使能和运动。
+xLocked := xMotionBusy OR (xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
     OR GVL_axis.Axis2.xEnabled OR GVL_axis.Axis3.xEnabled OR GVL_axis.Axis4.xEnabled));
 IF nOwner <> 0 THEN
     IF NOT GVL_control.aStation[nOwner].xOnline THEN xOwnerLost := TRUE; END_IF
@@ -105,6 +107,7 @@ GVL_control.nOwner := nOwner;
 GVL_control.xLocked := xLocked;
 GVL_control.xCanRelease := (nOwner <> 0) AND NOT xLocked AND NOT xOwnerLost;
 GVL_control.xStopOwner := xOwnerLost;
-]]></ST></Implementation>
+]]></ST>
+    </Implementation>
   </POU>
 </TcPlcObject>

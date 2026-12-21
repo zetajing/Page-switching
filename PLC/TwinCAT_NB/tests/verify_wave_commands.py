@@ -9,8 +9,8 @@ class WaveCommandChecks(unittest.TestCase):
         source = (ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU").read_text(encoding="utf-8")
         assignments = re.findall(r"GVL_HMI\.stMonitor\.xAxesIdle :=.*?;", source, re.S)
         self.assertEqual(len(assignments), 2)
-        axes = [int(number) for number in re.findall(r"UpdateAxisSummary\(nAxis := (\d+)\);", source)]
-        self.assertEqual(axes, [1, 2, 3, 4])
+        self.assertRegex(source, r"(?s)FOR i := 1 TO 4 DO(?:(?!END_FOR).)*stMonitor\.xAxesIdle :=")
+        axes = range(1, 5)
 
         def idle(**changes):
             monitor = NS(xAxesStopped=changes.get("stopped", True))
@@ -25,7 +25,7 @@ class WaveCommandChecks(unittest.TestCase):
                       "GVL_axis": axis_data, "GVL_sy": NS(axis=statuses)}
             StBranch(assignments[0]).run(values)
             for number in axes:
-                values["nAxis"] = number
+                values["i"] = number
                 StBranch(assignments[1]).run(values)
             return monitor.xAxesIdle
 

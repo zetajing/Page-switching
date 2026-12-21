@@ -1424,20 +1424,22 @@ External Setpoint Generation:
 			</Relations>
 		</DataType>
 	</DataTypes>
-	<Project ProjectGUID="{C021BF35-F630-EE03-3F6D-BD7B97E8F300}" Target64Bit="true" ShowHideConfigurations="#x6">
+	<Project ProjectGUID="{C021BF35-F630-EE03-3F6D-BD7B97E8F300}" Target64Bit="true" AutoPrioManagement="true" ShowHideConfigurations="#x6">
 		<System>
+			<Settings MaxCpus="2">
+				<Cpu/>
+				<Cpu CpuId="1"/>
+				<IoIdleTask Priority="10" Affinity="#x00000002"/>
+			</Settings>
 			<Tasks>
-				<Task Id="3" Priority="20" CycleTime="100000" AmsPort="350" AdtTasks="true">
-					<Name>PlcTask</Name>
-				</Task>
-				<Task Id="6" Priority="7" CycleTime="20000" AmsPort="351" AdtTasks="true">
-					<Name>PlcTask1</Name>
+				<Task Id="3" Priority="8" CycleTime="20000" AmsPort="350" Affinity="#x00000002" AdtTasks="true">
+					<Name>Task1</Name>
 				</Task>
 			</Tasks>
 		</System>
 		<Motion>
 			<NC>
-				<SafTask Priority="4" CycleTime="20000" AmsPort="501" IoAtBegin="true" SafTaskInfo="256" HighPrioAds="true">
+				<SafTask Priority="4" CycleTime="20000" AmsPort="501" Affinity="#x00000001" IoAtBegin="true" SafTaskInfo="256">
 					<Name>NC-Task 1 SAF</Name>
 					<Vars VarGrpType="1" InsertType="1">
 						<Name>输入</Name>
@@ -1449,10 +1451,10 @@ External Setpoint Generation:
 						<Name>过程映像</Name>
 					</Image>
 				</SafTask>
-				<SvbTask Priority="8" CycleTime="100000" AmsPort="511">
+				<SvbTask Priority="6" CycleTime="20000" AmsPort="511" Affinity="#x00000001">
 					<Name>NC-Task 1 SVB</Name>
 				</SvbTask>
-				<Axis Id="1" CreateSymbols="true" AxisType="1">
+				<Axis Id="1" CreateSymbols="true" AxisType="1" SimulationMode="true">
 					<Name>axis1</Name>
 					<AxisPara>
 						<OtherSettings AllowMotionCmdToSlave="true"/>
@@ -1591,7 +1593,7 @@ External Setpoint Generation:
 						</Var>
 					</Vars>
 				</Axis>
-				<Axis Id="2" CreateSymbols="true" AxisType="1">
+				<Axis Id="2" CreateSymbols="true" AxisType="1" SimulationMode="true">
 					<Name>axis2</Name>
 					<AxisPara>
 						<OtherSettings AllowMotionCmdToSlave="true"/>
@@ -1730,7 +1732,7 @@ External Setpoint Generation:
 						</Var>
 					</Vars>
 				</Axis>
-				<Axis Id="3" CreateSymbols="true" AxisType="1">
+				<Axis Id="3" CreateSymbols="true" AxisType="1" SimulationMode="true">
 					<Name>axis3</Name>
 					<AxisPara>
 						<OtherSettings AllowMotionCmdToSlave="true"/>
@@ -1869,7 +1871,7 @@ External Setpoint Generation:
 						</Var>
 					</Vars>
 				</Axis>
-				<Axis Id="4" CreateSymbols="true" AxisType="1">
+				<Axis Id="4" CreateSymbols="true" AxisType="1" SimulationMode="true">
 					<Name>axis4</Name>
 					<AxisPara>
 						<OtherSettings AllowMotionCmdToSlave="true"/>
@@ -2012,11 +2014,11 @@ External Setpoint Generation:
 		</Motion>
 		<Plc>
 			<Project GUID="{B600F922-E7D1-4ADD-8FAF-043F80183C77}" Name="axis_4" PrjFilePath="axis_4\axis_4.plcproj" TmcFilePath="axis_4\axis_4.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{03077E67-701F-4F7C-9205-45F1DFFF10CA}">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{E845056C-BAA9-8143-AB7C-6C6B3B9DFEA6}" TmcPath="axis_4\axis_4.tmc">
 					<Name>axis_4 Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Vars VarGrpType="2" AreaNo="1">
-						<Name>PlcTask Outputs</Name>
+						<Name>Task1 Outputs</Name>
 						<Var>
 							<Name>GVL_sy.axis[1].PlcToNc</Name>
 							<Type GUID="{96B75FEB-2D84-43BE-A3EC-D9A681F27D52}" Namespace="MC">PLCTONC_AXIS_REF</Type>
@@ -2035,7 +2037,12 @@ External Setpoint Generation:
 						</Var>
 					</Vars>
 					<Vars VarGrpType="1">
-						<Name>PlcTask Inputs</Name>
+						<Name>Task1 Inputs</Name>
+						<Var>
+							<Name>GVL_sy.input12</Name>
+							<Comment><![CDATA[可以绑定外部输入]]></Comment>
+							<Type>BOOL</Type>
+						</Var>
 						<Var>
 							<Name>GVL_sy.axis[1].NcToPlc</Name>
 							<Type GUID="{25521FAA-EA5F-4C7F-8864-BBCCDACD2E98}" Namespace="MC">NCTOPLC_AXIS_REF</Type>
@@ -2056,19 +2063,20 @@ External Setpoint Generation:
 					<Contexts>
 						<Context>
 							<Id>0</Id>
-							<Name>PlcTask</Name>
+							<Name>Task1</Name>
 							<ManualConfig>
-								<OTCID>#x02010060</OTCID>
+								<OTCID>#x02010030</OTCID>
 							</ManualConfig>
-							<Priority>7</Priority>
+							<Priority>8</Priority>
 							<CycleTime>2000000</CycleTime>
 						</Context>
 					</Contexts>
 					<TaskPouOids>
-						<TaskPouOid Prio="7" OTCID="#x08502001"/>
+						<TaskPouOid Prio="8" OTCID="#x08502001"/>
 					</TaskPouOids>
 				</Instance>
 			</Project>
+			<PlcAuxTask Affinity="#x00000002"/>
 		</Plc>
 		<Io/>
 	</Project>
@@ -2076,20 +2084,20 @@ External Setpoint Generation:
 		<MappingInfo Identifier="{05000010-2001-0850-1000-040300205008}" Id="#x02030010" Watchdog="04000000040000000400000004000000"/>
 		<OwnerA Name="TIPC^axis_4^axis_4 Instance">
 			<OwnerB Name="TINC^NC-Task 1 SAF^Axes^axis1">
-				<Link VarA="PlcTask Inputs^GVL_sy.axis[1].NcToPlc" VarB="输出^ToPlc"/>
-				<Link VarA="PlcTask Outputs^GVL_sy.axis[1].PlcToNc" VarB="输入^FromPlc"/>
+				<Link VarA="Task1 Inputs^GVL_sy.axis[1].NcToPlc" VarB="输出^ToPlc"/>
+				<Link VarA="Task1 Outputs^GVL_sy.axis[1].PlcToNc" VarB="输入^FromPlc"/>
 			</OwnerB>
 			<OwnerB Name="TINC^NC-Task 1 SAF^Axes^axis2">
-				<Link VarA="PlcTask Inputs^GVL_sy.axis[2].NcToPlc" VarB="输出^ToPlc"/>
-				<Link VarA="PlcTask Outputs^GVL_sy.axis[2].PlcToNc" VarB="输入^FromPlc"/>
+				<Link VarA="Task1 Inputs^GVL_sy.axis[2].NcToPlc" VarB="输出^ToPlc"/>
+				<Link VarA="Task1 Outputs^GVL_sy.axis[2].PlcToNc" VarB="输入^FromPlc"/>
 			</OwnerB>
 			<OwnerB Name="TINC^NC-Task 1 SAF^Axes^axis3">
-				<Link VarA="PlcTask Inputs^GVL_sy.axis[3].NcToPlc" VarB="输出^ToPlc"/>
-				<Link VarA="PlcTask Outputs^GVL_sy.axis[3].PlcToNc" VarB="输入^FromPlc"/>
+				<Link VarA="Task1 Inputs^GVL_sy.axis[3].NcToPlc" VarB="输出^ToPlc"/>
+				<Link VarA="Task1 Outputs^GVL_sy.axis[3].PlcToNc" VarB="输入^FromPlc"/>
 			</OwnerB>
 			<OwnerB Name="TINC^NC-Task 1 SAF^Axes^axis4">
-				<Link VarA="PlcTask Inputs^GVL_sy.axis[4].NcToPlc" VarB="输出^ToPlc"/>
-				<Link VarA="PlcTask Outputs^GVL_sy.axis[4].PlcToNc" VarB="输入^FromPlc"/>
+				<Link VarA="Task1 Inputs^GVL_sy.axis[4].NcToPlc" VarB="输出^ToPlc"/>
+				<Link VarA="Task1 Outputs^GVL_sy.axis[4].PlcToNc" VarB="输入^FromPlc"/>
 			</OwnerB>
 		</OwnerA>
 	</Mappings>

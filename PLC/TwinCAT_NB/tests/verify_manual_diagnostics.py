@@ -16,6 +16,16 @@ def without_comments(source):
     return re.sub(r"//[^\n]*", "", source)
 
 
+class SimulationFeedbackChecks(unittest.TestCase):
+    def test_manual_diagnostic_symbols_are_consistent(self):
+        declaration = ET.parse(AXIS_PROJECT / "GVLs/GVL_HMI.TcGVL").findtext(".//Declaration")
+        for name in ("ST_ManualAxisDiagnostic", "ST_ManualDiagnostics"):
+            self.assertEqual((AXIS_PROJECT / "DUTs" / (name + ".TcDUT")).exists(),
+                             "stManualDiagnostics" in declaration)
+
+
+@unittest.skipUnless((AXIS_PROJECT / "DUTs/ST_ManualDiagnostics.TcDUT").exists(),
+                     "工程 B 未包含扩展手动诊断帧，保留原工程的诊断用例")
 class ManualDiagnosticsChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

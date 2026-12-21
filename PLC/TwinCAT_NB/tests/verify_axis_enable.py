@@ -25,8 +25,10 @@ class AxisEnableChecks(unittest.TestCase):
             return re.search(block + r'\s*\(.*?\b' + name + r'\s*:=\s*(.*?),\s*'
                              + following + r'\s*:=', source, re.S)[1]
 
+        # 退限位期间还要检查最终发给 MC_Jog 的方向。
+        start = source.index('IF NOT xManual OR fbHome.Busy')
+        cls.jog = StBranch(source[start:source.index('fbJog(', start)])
         cls.program = StBranch('\n'.join([
-            assignment('xPermit'),
             assignment('xPositionValid'), assignment('xConfigValid'),
             re.search(r'lrStopDeceleration := 0;.*?END_IF', source, re.S)[0],
             assignment('xHoldPower'),
@@ -46,7 +48,7 @@ class AxisEnableChecks(unittest.TestCase):
                     Axis=NS(Status=NS(Moving=False, IoDataInvalid=False, Error=False,
                                       ExtSetPointGenEnabled=False), NcToPlc=NS(ActPos=0)),
                     Data=NS(xStart=True, xStop=False, reset=False),
-                    xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
+                    xPermit=True, xGroupBusy=False,
                     xPositiveLimit=False, xNegativeLimit=False,
                     sensor_home=NS(is_aborting=False, can_release_limit_stop=False),
                     fbPower=NS(Status=True), fbStop=NS(Busy=False, Done=False, Error=False),
@@ -69,7 +71,7 @@ class AxisEnableChecks(unittest.TestCase):
         configs = fixture.motion.aConfig[1:]
         self.assertEqual(len(configs), 4)
         feedback_path = ROOT / 'axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU'
-        summary = ET.parse(feedback_path).findtext("./POU/Method[@Name='UpdateAxisSummary']/Implementation/ST")
+        summary = ET.parse(feedback_path).findtext("./POU/Implementation/ST")
         feedback = expand_axis_checks(feedback_path, summary)
         monitor_check = re.search(r'GVL_HMI.stMonitor.xConfigValid\s*:=\s*'
                                   r'(GVL_HMI.stMonitor.xConfigValid\s+AND.*?);', feedback, re.S)[1]
@@ -90,11 +92,11 @@ class AxisEnableChecks(unittest.TestCase):
         self.assertNotRegex(axis_source, r'\bConfig\.\w+\s*:=')
 
     def test_authority_permit_io_and_enable_request_still_gate_new_enable(self):
-        for condition in ('motion_permit', 'owner_permit', 'io', 'request'):
+        for condition in ('permit', 'io', 'request'):
             values = self.fixture(configured=False)
             values['fbPower'].Status = False
-            if condition == 'motion_permit': values['xMotionPermit'] = False
-            elif condition == 'owner_permit': values['xCanCommand'] = False
+            if condition == 'permit':
+                values['xPermit'] = False
             elif condition == 'io': values['Axis'].Status.IoDataInvalid = True
             else: values['Data'].xStart = False
             self.program.run(values)
@@ -111,11 +113,14 @@ class AxisEnableChecks(unittest.TestCase):
         for axis, arguments in calls:
             with self.subTest(axis=axis):
                 self.assertIn(f'Axis := GVL_sy.axis[{axis}]', arguments)
-                self.assertIn('xMotionPermit := GVL_motion.xMotionPermit', arguments)
-                self.assertIn('xCanCommand := GVL_control.xCanCommand', arguments)
+                self.assertIn('xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand', arguments)
                 self.assertIn('xGroupBusy := GVL_motion.xBusy', arguments)
                 self.assertIn(f'sensor_home_settings := GVL_motion.aSensorHome[{axis}]', arguments)
         source = pou_source(ROOT / 'axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU')
+        self.assertIn('HomingMode := MC_Direct, bCalibrationCam := xHomeSensor', source)
+        axis = ET.parse(ROOT / 'axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU')
+        sensor = axis.findtext("./POU/Method[@Name='UpdateSensorHome']/Implementation/ST")
+        self.assertIn('home_velocity := Config.lrHomeVelocity', sensor)
         self.assertNotRegex(re.sub(r'//[^\n]*', '', source), r'\bGVL_')
 
     def test_position_limits_remain_active_when_only_speed_is_missing(self):
@@ -166,10 +171,21 @@ class AxisEnableChecks(unittest.TestCase):
         values['sensor_home'].can_release_limit_stop = True
         self.program.run(values)
         self.assertFalse(values['xStopExecute'])
-        self.assertFalse(values['xManual'])
+        # 寻原占用期间模拟手动反向按钮保持，最终方向只能来自寻原块。
+        values.update(is_sensor_home_active=True, xJogArmed=True)
+        values['Data'] = NS(xStop=False, xStart=True, reset=False, gohome=False,
+                            jogz=False, jogf=True, lrJogSpeed=2)
+        values['sensor_home'] = NS(is_aborting=False, can_release_limit_stop=True,
+                                   is_jog_forward=True, is_jog_backward=False, jog_speed=1)
+        self.jog.run(values)
+        self.assertFalse(values['xJogArmed'] or values['is_jog_backward'])
+        self.assertTrue(values['is_jog_forward'])
+        self.assertEqual(values['lrJogVelocity'], 1)
         values['Data'].xStop = True
         self.program.run(values)
         self.assertTrue(values['xStopExecute'])
+        self.jog.run(values)
+        self.assertFalse(values['is_jog_forward'] or values['is_jog_backward'])
         values['Data'].xStop = False
         values['xPositiveLimit'] = True
         values['sensor_home'].can_release_limit_stop = False

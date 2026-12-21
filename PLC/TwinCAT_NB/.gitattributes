@@ -1,0 +1,10 @@
+# 保持模拟工程 B 的原始换行，便于与启动归档逐字节核对。
+TwinCAT_NB.sln text eol=crlf
+TwinCAT_NB.tsproj text eol=crlf
+axis_4/** text eol=crlf
+axis_4/DUTs/ST_AxisConfig.TcDUT text eol=lf
+axis_4/DUTs/ST_TrajectoryPoint.TcDUT text eol=lf
+axis_4/POUs/AxisConfig_轴配置/F_AxisPositionValid.TcPOU text eol=lf
+axis_4/POUs/AxisConfig_轴配置/F_AxisConfigValid.TcPOU text eol=lf
+axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU text eol=lf
+axis_4/POUs/Trajectory_点位与轨迹/F_TrajectoryPoint.TcPOU text eol=lf

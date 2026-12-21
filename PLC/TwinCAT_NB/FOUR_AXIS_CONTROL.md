@@ -1,5 +1,11 @@
 # 四轴基础控制与整条位置表执行
 
+> **2026-12-21 模拟工程 B 基线**
+> 统一入口为仓库根目录的 `Page switching.sln`，也可独立打开本目录的 `TwinCAT_NB.sln`。外部同名工程仅供备份。
+> 本版 Task1、NC SAF 和 NC SVB 均为 2 ms。Task1 绑定 CPU 1，优先级 8。NC 绑定 CPU 0。四轴均为模拟模式，MAIN 固定给出运行许可，仅用于模拟调试。
+> 普通回原使用 MC_Direct。模式二默认关闭，速度来自 ST_AxisConfig.lrHomeVelocity。当前只有基础监控帧，未发布 stManualDiagnostics。
+> 下文为迁移前工程 A 的设计记录。任务、回原、控制接口和诊断差异以本版工程文件为准。
+
 当前实现参考 `PLC-2M-20241113（60分钟）\PLC-2M-20241113（60分钟）\TwinCAT Project1\setpositionGen` 的位置表、首点定位及 2 ms 外部给定流程。参考工程未修改。PC 先读取四轴实际配置并预检整表，合格后才将四轴位置点的所有段下发到独立接收区，全部段确认后单独请求 PLC 统一拼接，完整表拼好后才允许启动。
 
 ## PLC 程序划分

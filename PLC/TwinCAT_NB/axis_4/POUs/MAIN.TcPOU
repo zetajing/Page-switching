@@ -1,7 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="MAIN" Id="{df6a7805-2d1f-401a-b50b-7126627d78b7}" SpecialFunc="None">
-    <Declaration><![CDATA[// PlcTask 每 2 ms 调用，依次准备本扫描的数据、执行控制、发布反馈。
+    <Declaration><![CDATA[// PlcTask 每 2 ms 调用；先刷新反馈，再判组条件，再轨迹，最后基础轴块。
 // 每轴的 NC 引用、ADS 数据、参数及传感器索引必须一一对应。
 PROGRAM MAIN
 VAR
@@ -12,8 +12,10 @@ VAR
     fbAxis4 : FB_AxisControl; // 轴4基础控制实例，固定对应 GVL_sy.axis[4] 和 GVL_axis.Axis4。
     fbAuthority : FB_ControlAuthority; // 三站控制权仲裁实例，处理申请、释放、心跳和交接锁。
     aCommandGate : ARRAY[1..4] OF FB_AxisCommandGate; // 四轴手动命令门，只向对应轴转交当前持有站的有效命令。
+    aCommands : ARRAY[1..4] OF ST_AxisCommand; // 本扫描从当前持有站邮箱取出的四轴手动命令副本。
+    aEmptyCommands : ARRAY[1..4] OF ST_AxisCommand; // 全零命令模板；无有效控制权时用于清除内部动作请求。
     xControlBusy : BOOL; // 实际运动、轨迹或轴块忙的汇总，作为禁止控制权交接的判据。
-    nManualStation : UINT; // 本扫描允许读取的站号；0 时命令门清除旧请求。
+    xCommandPermit : BOOL; // 允许转交当前持有站手动命令；控制权交接扫描为 FALSE。
     fbTrajectory : FB_FourAxisTrajectory; // 四轴点位接收、拼表、校验及轨迹执行实例。
     fbHmiFeedback : FB_HmiFeedback; // 四轴执行结果发布到 switch 只读监控接口。
     xAllEnabled : BOOL; // 四轴使能反馈，用于运行中判断是否掉使能。
@@ -21,16 +23,16 @@ VAR
     nAbortReason : UINT; // 本扫描首个联停原因；0 表示没有联停请求。
     xAbort : BOOL; // 整组联停请求，汇总许可丢失、撤使能、命令冲突及限位等条件。
     xAxisFault : BOOL; // 任一基础轴错误或 NC 错误、I/O 无效，供轨迹块判断故障。
-    i : INT; // 控制权和轨迹条件汇总使用的轴号，范围 1～4。
+    i : INT; // 四轴状态汇总的循环轴号，范围 1～4。
+
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[// 1. 扫描准备：刷新 NC 状态，判断控制权，按空闲条件应用轴配置。
-// 当前仅用于虚拟轴软件调试，明确给出运行许可。
+      <ST><![CDATA[// 当前仅用于虚拟轴软件调试，明确给出运行许可。
 // 接实机前必须将下一行替换为现场安全继电器的运行允许反馈。
 GVL_motion.xMotionPermit := TRUE;
 
-// 刷新四轴实际状态；只读取 NC 反馈，不要求持有控制权。
+// 每扫描先读 NC，仲裁和运动逻辑共用同一批反馈。
 A01_ReadAxisStatus();
 
 // 汇总交接条件并处理控制权；写入 GVL_control 仲裁反馈。
@@ -39,7 +41,6 @@ A02_ControlAuthority();
 // 轴配置单独处理，使用当前运动锁和现有空闲反馈。
 fbAxisConfig();
 
-// 2. 控制执行：转交手动命令，检查轨迹联锁，再调用四轴基础控制。
 // 取出授权站手动命令；通过命令门写入 GVL_axis 命令字段。
 A03_ManualCommands();
 
@@ -49,13 +50,14 @@ A04_TrajectoryControl();
 // 调用四轴基础控制；更新 NC 控制输出及 GVL_axis 实际反馈。
 A05_ManualAxes();
 
-// 3. 反馈发布：将本扫描执行后的实际结果写入 GVL_HMI，供上位机读取。
+// 发布本扫描执行后的反馈；只写 GVL_HMI，不产生运动命令。
 A06_PublishFeedback();
 ]]></ST>
     </Implementation>
     <Action Name="A01_ReadAxisStatus" Id="{d342207c-f231-5ee1-99f1-05ad1db0ec87}">
       <Implementation>
-        <ST><![CDATA[// 固定按 1～4 号轴刷新 NC 实际状态，再进入本扫描的控制权判断。
+        <ST><![CDATA[// 刷新四轴实际状态；只读取 NC 反馈，不要求持有控制权。
+// 先统一刷新轴状态，再决定四轴本周期的共同轨迹帧。
 GVL_sy.axis[1].ReadStatus();
 GVL_sy.axis[2].ReadStatus();
 GVL_sy.axis[3].ReadStatus();
@@ -78,23 +80,21 @@ FOR i := 1 TO 4 DO
         OR (ABS(GVL_sy.axis[i].NcToPlc.ActVelo) > 0.000001);
     GVL_control.xFeedbackInvalid := GVL_control.xFeedbackInvalid OR GVL_sy.axis[i].Status.IoDataInvalid;
 END_FOR
-// 仲裁块直接读取刚汇总的 GVL_control.xFeedbackInvalid。
-fbAuthority(xMotionBusy := xControlBusy);
+fbAuthority(xMotionBusy := xControlBusy, xFeedbackInvalid := GVL_control.xFeedbackInvalid);
 ]]></ST>
       </Implementation>
     </Action>
     <Action Name="A03_ManualCommands" Id="{455d291c-6bbf-5830-8f93-78839db9156a}">
       <Implementation>
-        <ST><![CDATA[// 四个命令门共用本扫描的授权结果，各自读取对应轴的邮箱。
-// 交接扫描仍清除旧请求，新持有者须在确认授权后重新发命令。
-nManualStation := 0;
-IF GVL_control.xCanCommand AND NOT GVL_control.xOwnerChanged THEN
-    nManualStation := GVL_control.nOwner;
-END_IF
-aCommandGate[1](Data := GVL_axis.Axis1, nStation := nManualStation, nAxis := 1, xStop := GVL_control.xStopOwner);
-aCommandGate[2](Data := GVL_axis.Axis2, nStation := nManualStation, nAxis := 2, xStop := GVL_control.xStopOwner);
-aCommandGate[3](Data := GVL_axis.Axis3, nStation := nManualStation, nAxis := 3, xStop := GVL_control.xStopOwner);
-aCommandGate[4](Data := GVL_axis.Axis4, nStation := nManualStation, nAxis := 4, xStop := GVL_control.xStopOwner);
+        <ST><![CDATA[// 取出授权站手动命令；通过命令门写入 GVL_axis 命令字段。
+aCommands := aEmptyCommands;
+IF GVL_control.xCanCommand THEN aCommands := GVL_control.aStation[GVL_control.nOwner].aAxis; END_IF
+// 交接扫描清除命令；新持有者必须在获授权应答后重新发动作，不能继承旧命令。
+xCommandPermit := GVL_control.xCanCommand AND NOT GVL_control.xOwnerChanged;
+aCommandGate[1](Data := GVL_axis.Axis1, Command := aCommands[1], xPermit := xCommandPermit, xStop := GVL_control.xStopOwner);
+aCommandGate[2](Data := GVL_axis.Axis2, Command := aCommands[2], xPermit := xCommandPermit, xStop := GVL_control.xStopOwner);
+aCommandGate[3](Data := GVL_axis.Axis3, Command := aCommands[3], xPermit := xCommandPermit, xStop := GVL_control.xStopOwner);
+aCommandGate[4](Data := GVL_axis.Axis4, Command := aCommands[4], xPermit := xCommandPermit, xStop := GVL_control.xStopOwner);
 ]]></ST>
       </Implementation>
     </Action>
@@ -121,10 +121,12 @@ ELSIF GVL_axis.Axis1.jogz OR GVL_axis.Axis1.jogf OR GVL_axis.Axis1.gohome OR GVL
     nAbortReason := 5;
 END_IF
 // 启动就绪才要求回原和静止，运行中用使能反馈判断掉使能。
-// 寻原换向或偏移中止时，NC 可能已静止且回原位有效，必须等正式零点确认。
+// 寻原中间零点尚未确认时，禁止用它启动轨迹。
 xAxesReady := xAllEnabled
-    AND NOT fbAxis1.is_sensor_home_interlocked AND NOT fbAxis2.is_sensor_home_interlocked
-    AND NOT fbAxis3.is_sensor_home_interlocked AND NOT fbAxis4.is_sensor_home_interlocked;
+    AND NOT fbAxis1.is_sensor_home_interlocked
+    AND NOT fbAxis2.is_sensor_home_interlocked
+    AND NOT fbAxis3.is_sensor_home_interlocked
+    AND NOT fbAxis4.is_sensor_home_interlocked;
 FOR i := 1 TO 4 DO
     xAxesReady := xAxesReady AND GVL_sy.axis[i].Status.Homed AND GVL_sy.axis[i].Status.StandStill AND NOT GVL_sy.axis[i].Status.Stopping;
     xAxisFault := xAxisFault OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
@@ -143,25 +145,45 @@ fbTrajectory(Axes := GVL_sy.axis, xAxesReady := xAxesReady, xAbort := xAbort, xA
     <Action Name="A05_ManualAxes" Id="{e283efde-06ca-5b80-bffe-6ba54f46393f}">
       <Implementation>
         <ST><![CDATA[// 调用四轴基础控制；更新 NC 控制输出及 GVL_axis 实际反馈。
-// 每扫描调用四个实例，各自更新 Power/Jog/Home/Stop/Reset 的 Busy、Done、Error。
+// 四个实例各自保存 Power/Jog/Home/Stop/Reset 的状态，便于逐轴打断点。
+// 四个基础实例每扫描都调用，持续更新异步 MC 块 Busy/Done/Error。
 // Axis1..4 固定对应 NC 引用 [1]..[4]，不通过选中轴号复用一个实例。
-// 直接接入公共许可和本扫描轨迹块更新的占用位，单轴块从输入判断互锁。
-fbAxis1(Axis := GVL_sy.axis[1], Data := GVL_axis.Axis1, Config := GVL_motion.aConfig[1],
-    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
-    xPositiveLimit := GVL_motion.axPositiveLimit[1], xNegativeLimit := GVL_motion.axNegativeLimit[1],
-    xHomeSensor := GVL_motion.axHomeSensor[1], sensor_home_settings := GVL_motion.aSensorHome[1]);
-fbAxis2(Axis := GVL_sy.axis[2], Data := GVL_axis.Axis2, Config := GVL_motion.aConfig[2],
-    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
-    xPositiveLimit := GVL_motion.axPositiveLimit[2], xNegativeLimit := GVL_motion.axNegativeLimit[2],
-    xHomeSensor := GVL_motion.axHomeSensor[2], sensor_home_settings := GVL_motion.aSensorHome[2]);
-fbAxis3(Axis := GVL_sy.axis[3], Data := GVL_axis.Axis3, Config := GVL_motion.aConfig[3],
-    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
-    xPositiveLimit := GVL_motion.axPositiveLimit[3], xNegativeLimit := GVL_motion.axNegativeLimit[3],
-    xHomeSensor := GVL_motion.axHomeSensor[3], sensor_home_settings := GVL_motion.aSensorHome[3]);
-fbAxis4(Axis := GVL_sy.axis[4], Data := GVL_axis.Axis4, Config := GVL_motion.aConfig[4],
-    xMotionPermit := GVL_motion.xMotionPermit, xCanCommand := GVL_control.xCanCommand, xGroupBusy := GVL_motion.xBusy,
-    xPositiveLimit := GVL_motion.axPositiveLimit[4], xNegativeLimit := GVL_motion.axNegativeLimit[4],
-    xHomeSensor := GVL_motion.axHomeSensor[4], sensor_home_settings := GVL_motion.aSensorHome[4]);
+fbAxis1(Axis := GVL_sy.axis[1], 
+    Data := GVL_axis.Axis1,
+    Config := GVL_motion.aConfig[1],
+    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand,
+    xPositiveLimit := GVL_motion.axPositiveLimit[1],
+    xNegativeLimit := GVL_motion.axNegativeLimit[1],
+    xHomeSensor := GVL_motion.axHomeSensor[1],
+    sensor_home_settings := GVL_motion.aSensorHome[1],
+    xGroupBusy := GVL_motion.xBusy);
+fbAxis2(Axis := GVL_sy.axis[2], 
+    Data := GVL_axis.Axis2, 
+    Config := GVL_motion.aConfig[2],
+    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand, 
+    xPositiveLimit := GVL_motion.axPositiveLimit[2],
+    xNegativeLimit := GVL_motion.axNegativeLimit[2], 
+    xHomeSensor := GVL_motion.axHomeSensor[2],
+    sensor_home_settings := GVL_motion.aSensorHome[2],
+    xGroupBusy := GVL_motion.xBusy);
+fbAxis3(Axis := GVL_sy.axis[3], 
+    Data := GVL_axis.Axis3, 
+    Config := GVL_motion.aConfig[3],
+    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand, 
+    xPositiveLimit := GVL_motion.axPositiveLimit[3],
+    xNegativeLimit := GVL_motion.axNegativeLimit[3], 
+    xHomeSensor := GVL_motion.axHomeSensor[3],
+    sensor_home_settings := GVL_motion.aSensorHome[3],
+    xGroupBusy := GVL_motion.xBusy);
+fbAxis4(Axis := GVL_sy.axis[4], 
+    Data := GVL_axis.Axis4, 
+    Config := GVL_motion.aConfig[4],
+    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand, 
+    xPositiveLimit := GVL_motion.axPositiveLimit[4],
+    xNegativeLimit := GVL_motion.axNegativeLimit[4], 
+    xHomeSensor := GVL_motion.axHomeSensor[4],
+    sensor_home_settings := GVL_motion.aSensorHome[4],
+    xGroupBusy := GVL_motion.xBusy);
 ]]></ST>
       </Implementation>
     </Action>

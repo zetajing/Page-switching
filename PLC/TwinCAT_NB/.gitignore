@@ -1,0 +1,10 @@
+# TwinCAT 运行归档、许可证和编译缓存由各开发机生成。
+/_Boot/
+/_Config/
+/axis_4/_CompileInfo*/
+/axis_4/_Libraries/
+/axis_4/*.tmc
+*.tclrs
+*.tsproj.bak
+*.~u
+/UpgradeLog.htm

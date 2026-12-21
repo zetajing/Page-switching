@@ -9,8 +9,8 @@ from verify_upload_assembly import StBranch
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("lrMinPosition", "lrMaxPosition", "lrMaxVelocity", "lrMaxAcceleration",
-          "lrStopDeceleration", "lrInitVelocity", "lrStartTolerance")
-EXPECTED = dict(zip(FIELDS, (-200, 200, 200, 12000, 100, 10, 10)))
+          "lrStopDeceleration", "lrInitVelocity", "lrStartTolerance", "lrHomeVelocity")
+EXPECTED = dict(zip(FIELDS, (-200, 200, 200, 12000, 100, 10, 10, 0)))
 
 
 class AxisConfigFixture:
@@ -20,10 +20,11 @@ class AxisConfigFixture:
         path = root / "axis_4/POUs/AxisConfig_轴配置/FB_AxisConfig.TcPOU"
         block = ET.parse(path)
         source = re.sub(r"//[^\n]*", "", block.findtext("./POU/Implementation/ST"))
-        self.program = StBranch(source.replace("0.000001", "cVelocityTolerance"))
+        self.program = StBranch(source.replace("0.000001", "cVelocityTolerance").replace("T#0MS", "0"))
         config_source = block.findtext("./POU/Method[@Name='ApplyAxisConfig']/Implementation/ST")
         self.configure_axis = StBranch(re.sub(r"//[^\n]*", "", config_source))
-        self.motion = NS(aConfig=[None] + [NS(**dict.fromkeys(FIELDS, 0)) for _ in range(4)],
+        self.motion = NS(aSensorHome=[None] + [NS() for _ in range(4)],
+                         aConfig=[None] + [NS(**dict.fromkeys(FIELDS, 0)) for _ in range(4)],
                          xBusy=False, xUploadBusy=False, xMotionPermit=True,
                          xStart=False, xStop=False, xUpload=True, xAssemble=False, xReset=True,
                          nCommandStation=2, nUploadStation=2, udiHeartbeat=123)
@@ -43,14 +44,14 @@ class AxisConfigFixture:
                            GVL_sy=NS(axis=self.axes), ABS=abs, cVelocityTolerance=0.000001,
                            ApplyAxisConfig=self.apply_axis_config)
 
-    def apply_axis_config(self, Config):
-        self.configure_axis.run(dict(Config=Config))
+    def apply_axis_config(self, **inputs):
+        self.configure_axis.run(inputs)
 
     def scan(self):
         self.program.run(self.values)
 
     def command_state(self):
-        motion = {name: value for name, value in vars(self.motion).items() if name != "aConfig"}
+        motion = {name: value for name, value in vars(self.motion).items() if name not in ("aConfig", "aSensorHome")}
         return deepcopy((motion, vars(self.axis_data), vars(self.control), vars(self.hmi)))
 
 
@@ -154,7 +155,7 @@ class VirtualConfigChecks(unittest.TestCase):
         feedback = ET.parse(ROOT / "axis_4/POUs/Feedback_反馈/FB_HmiFeedback.TcPOU")
         self.assertIn("GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesStopped",
                       feedback.findtext("./POU/Implementation/ST"))
-        summary = feedback.findtext("./POU/Method[@Name='UpdateAxisSummary']/Implementation/ST")
+        summary = feedback.findtext("./POU/Implementation/ST")
         self.assertIn("Status.Disabled", summary)
         self.assertIn("Status.IoDataInvalid", summary)
 

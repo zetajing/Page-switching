@@ -12,6 +12,7 @@ STRUCT
     lrStopDeceleration : LREAL; // 设备配置值，PLC 读取：手动、首点定位及轨迹停车减速度幅值，正值且不大于最大加速度，单位为 NC 位置单位/秒²。
     lrStartTolerance : LREAL; // 设备配置值，PLC 读取：首点定位完成后实际位置和设定位置到首点的容差，轨迹要求大于 0，单位跟随 NC。
     lrInitVelocity : LREAL; // 轨迹启动前，四轴各自移动到首点的速度。 配置方填写、PLC 读取；须大于 0 且不超过最大速度，单位为 NC 位置单位/秒。
+    lrHomeVelocity : LREAL; // 模式二回原及偏移速度，单位为 NC 位置单位/秒。
 END_STRUCT
 END_TYPE]]></Declaration>
   </DUT>

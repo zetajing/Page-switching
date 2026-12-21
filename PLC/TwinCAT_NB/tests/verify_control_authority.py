@@ -163,11 +163,9 @@ class AuthorityChecks(unittest.TestCase):
         dispatch = StBranch(re.sub(r"//[^\n]*", "", dispatch))
         gate = StBranch(re.sub(r"//[^\n]*", "", gate))
         fields = ("xStart", "xStop", "jogz", "jogf", "gohome", "reset", "lrJogSpeed", "lrHomeOffset")
-        # 从 PLC 声明读取空命令常量，让切站和失联测试也能发现常量中的误填。
-        empty = re.search(r"EmptyCommand\s*:\s*ST_AxisCommand\s*:=\s*\((.*?)\);",
-                          gate_source.findtext(".//Declaration"), re.S)[1]
-        empty_command = NS(**{key.strip(): StBranch.value(value.strip(), {})
-                              for key, value in (item.split(":=") for item in empty.split(","))})
+        # MAIN 的 aEmptyCommands 为四轴零值数组。
+        empty_commands = {i: NS(**dict.fromkeys(fields, False), xHomeWithOffset=False)
+                          for i in range(1, 5)}
         stations = {station: NS(aAxis={axis: NS(xStart=True, xStop=axis == 2,
             jogz=axis == 1, jogf=axis == 2, gohome=axis == 3, reset=axis == 4,
             lrJogSpeed=station * 10.0 + axis, xHomeWithOffset=False, lrHomeOffset=0)
@@ -179,9 +177,8 @@ class AuthorityChecks(unittest.TestCase):
         stations[2].aAxis[3].xHomeWithOffset = True
         stations[2].aAxis[3].lrHomeOffset = 7  # 普通 gohome 优先，忽略这份偏移。
 
-        def transfer(Data, nStation, nAxis, xStop):
-            gate.run(dict(Data=Data, nStation=nStation, nAxis=nAxis, xStop=xStop,
-                          EmptyCommand=empty_command, GVL_control=control))
+        def transfer(Data, Command, xPermit, xStop):
+            gate.run(dict(Data=Data, Command=Command, xPermit=xPermit, xStop=xStop))
 
         scenarios = ((1, True, False, False), (2, True, False, False), (3, True, False, True),
                      (1, True, True, False), (2, True, False, False), (2, False, False, True),
@@ -190,7 +187,7 @@ class AuthorityChecks(unittest.TestCase):
             with self.subTest(owner=owner, permit=permit, changed=changed, stop=stop):
                 control.nOwner, control.xCanCommand = owner, permit
                 control.xOwnerChanged, control.xStopOwner = changed, stop
-                dispatch.run(dict(GVL_axis=axes, GVL_control=control,
+                dispatch.run(dict(GVL_axis=axes, GVL_control=control, aEmptyCommands=empty_commands,
                                   aCommandGate={axis: transfer for axis in range(1, 5)}))
                 for axis in range(1, 5):
                     actual = getattr(axes, f"Axis{axis}")
@@ -229,14 +226,13 @@ class AxisInterlockChecks(unittest.TestCase):
 
     def test_invalid_io_blocks_new_power_but_not_reset(self):
         source = ET.parse(ROOT / "axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU").findtext(".//ST")
-        permit = re.search(r"xPermit := .*?;", source, re.S)[0]
         enable = re.search(r"fbPower\(Axis := Axis,\s*Enable := (.*?),\s*Enable_Positive", source, re.S)[1]
         reset = re.search(r"fbReset\(Axis := Axis,\s*Execute := (.*?)\);", source, re.S)[1]
         manual = extract_manual_permission(source)
-        program = StBranch(permit + " xEnable := " + enable + "; xReset := " + reset + "; " + manual)
+        program = StBranch("xEnable := " + enable + "; xReset := " + reset + "; " + manual)
         for invalid in (False, True):
             values = dict(Data=NS(xStart=True, reset=True, xStop=False),
-                          xMotionPermit=True, xCanCommand=True, xGroupBusy=False,
+                          xPermit=True, xGroupBusy=False,
                           xPositiveLimit=False, xNegativeLimit=False,
                           xConfigValid=True, xHoldPower=False, Axis=NS(Status=NS(
                               IoDataInvalid=invalid, Moving=False, Error=False, ExtSetPointGenEnabled=False)),

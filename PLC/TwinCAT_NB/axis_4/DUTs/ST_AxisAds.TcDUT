@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_AxisAds" Id="{f7cc73c3-765b-4489-9402-266d1df3b381}">
     <Declaration><![CDATA[TYPE ST_AxisAds :
@@ -21,14 +21,12 @@ STRUCT
     gohome     : BOOL; // PLC 命令门转交：回原上升沿请求，须回 FALSE 后才能再次触发；完成看 xHomed。
     reset      : BOOL; // PLC 命令门转交：轴故障复位上升沿请求，须回 FALSE 后再次触发；故障是否消除看 xError。
     lrJogSpeed : LREAL; // PLC 命令门转交：点动速度幅值，单位为 NC 位置单位/秒，须大于 0 且不超过配置上限。
-    lrHomeOffset : LREAL; // 只在带偏移回原请求上升沿锁存，运行时不跟随邮箱改动。
+    lrHomeOffset : LREAL; // 回原开始时锁存，执行期间不跟随邮箱。
     // 新字段放在末尾；上位机应按 ADS 符号访问，整结构读写须同步更新布局。
     xEnabled : BOOL; // MC_Power.Status，使能反馈；xStart 为保持型使能请求。 PLC 每扫描写，上位机只读。
     xBusy : BOOL; // PLC 写、上位机只读：轨迹占用或 Jog/Home/Stop/Reset 忙，含停止锁保持，不等于轴正在运动。
     xStopped : BOOL; // 实际停稳且回原/点动退出，允许 MC_Stop.Done 保持。 PLC 写、上位机只读；不是停止请求，也不要求停止锁已经释放。
     udiErrorId : UDINT; // PLC 写、上位机只读：按 NC/Power/Stop/Home/Jog/Reset 顺序取首个错误码，0 表示未发布错误码。
-    xFeedbackValid : BOOL; // 本扫描 NC I/O 有效，用于手动诊断。
-    nJogBlockReason : UINT; // 本扫描首个点动阻止原因，用于手动诊断。
 END_STRUCT
 END_TYPE
 ]]></Declaration>

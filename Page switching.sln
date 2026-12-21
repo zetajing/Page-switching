@@ -5,6 +5,8 @@ VisualStudioVersion = 17.14.37502.11 d17.14
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Page switching", "Page switching.csproj", "{FF2CCB58-C1C0-43B5-9EE1-FBF991D4B729}"
 EndProject
+Project("{B1E792BE-AA5F-4E3C-8C82-674BF9C0715B}") = "TwinCAT_NB", "PLC\TwinCAT_NB\TwinCAT_NB.tsproj", "{C021BF35-F630-EE03-3F6D-BD7B97E8F300}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,6 +17,14 @@ Global
 		{FF2CCB58-C1C0-43B5-9EE1-FBF991D4B729}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{FF2CCB58-C1C0-43B5-9EE1-FBF991D4B729}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FF2CCB58-C1C0-43B5-9EE1-FBF991D4B729}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C021BF35-F630-EE03-3F6D-BD7B97E8F300}.Debug|Any CPU.ActiveCfg = Debug|TwinCAT RT (x64)
+		{C021BF35-F630-EE03-3F6D-BD7B97E8F300}.Debug|Any CPU.Build.0 = Debug|TwinCAT RT (x64)
+		{C021BF35-F630-EE03-3F6D-BD7B97E8F300}.Release|Any CPU.ActiveCfg = Release|TwinCAT RT (x64)
+		{C021BF35-F630-EE03-3F6D-BD7B97E8F300}.Release|Any CPU.Build.0 = Release|TwinCAT RT (x64)
+		{B600F922-E7D1-4ADD-8FAF-043F80183C77}.Debug|Any CPU.ActiveCfg = Debug|TwinCAT RT (x64)
+		{B600F922-E7D1-4ADD-8FAF-043F80183C77}.Debug|Any CPU.Build.0 = Debug|TwinCAT RT (x64)
+		{B600F922-E7D1-4ADD-8FAF-043F80183C77}.Release|Any CPU.ActiveCfg = Release|TwinCAT RT (x64)
+		{B600F922-E7D1-4ADD-8FAF-043F80183C77}.Release|Any CPU.Build.0 = Release|TwinCAT RT (x64)
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

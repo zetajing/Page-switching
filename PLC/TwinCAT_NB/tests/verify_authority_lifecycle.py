@@ -53,6 +53,7 @@ class AuthorityFixture:
     def scan(self, beats=(2,)):
         for station in beats:
             self.stations[station].udiHeartbeat += 1
+        self.values["xFeedbackInvalid"] = self.control.xFeedbackInvalid
         self.program.run(self.values)
 
     def request(self, station=2, action=1, beats=None):

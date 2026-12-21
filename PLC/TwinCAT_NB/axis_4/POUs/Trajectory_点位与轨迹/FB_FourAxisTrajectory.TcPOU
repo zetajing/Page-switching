@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_FourAxisTrajectory" Id="{f339b171-2adc-4ce0-8fc1-1403fdabbc80}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_FourAxisTrajectory
@@ -169,8 +169,7 @@ FOR i := 1 TO 4 DO
     xAllEnabled := xAllEnabled AND Axes[i].Status.ExtSetPointGenEnabled;
     // NC 外部给定位为 FALSE 还不够，异步 Enable/Disable 和 Stop.Busy 也要释放。
     // 避免已经交回手动，却仍有上一条异步命令尚未结束。
-    xAllDisabled := xAllDisabled AND NOT Axes[i].Status.ExtSetPointGenEnabled
-        AND NOT aEnable[i].Busy AND NOT aDisable[i].Busy AND NOT aStopInit[i].Busy;
+    xAllDisabled := xAllDisabled AND NOT Axes[i].Status.ExtSetPointGenEnabled AND NOT aEnable[i].Busy AND NOT aDisable[i].Busy AND NOT aStopInit[i].Busy;
     xAllStopped := xAllStopped AND NOT Axes[i].Status.Moving;
     xAllInitDone := xAllInitDone AND aMoveInit[i].Done;
     xMovesIdle := xMovesIdle AND NOT aMoveInit[i].Busy;
@@ -186,8 +185,7 @@ END_FOR
 // 组复位只清本块故障；各 NC 轴故障仍需通过 Axis1..4.reset 复位。
 // 必须已静止、外部给定关闭且相关命令释放，才允许重新进入空闲。
 // 未消费序号的上传/启动检查故障可按已确认进度重试；已消费序号需清表并换新序号。
-IF xResetRequest AND ((nState = cStateIdle) OR (nState = cStateFault))
-    AND xAllStopped AND xAllDisabled AND xMovesIdle THEN
+IF xResetRequest AND ((nState = cStateIdle) OR (nState = cStateFault)) AND xAllStopped AND xAllDisabled AND xMovesIdle THEN
     GVL_motion.xError := FALSE;
     GVL_motion.udiErrorId := 0;
     GVL_motion.nFaultAxis := 0;
@@ -362,7 +360,8 @@ cStateAssemble: // 全部段下发后才进入这里，按段号拼入四轴连�
         FOR i := 1 TO 4 DO
             // 每轴只做一次有界内存复制；源/目标独立，地址每扫描现取，不缓存指针。
             IF MEMCPY(destAddr := ADR(aPosition[i, nLoaded]),
-                srcAddr := ADR(GVL_motion.aUpload[nSegment, i, nSegmentPoint]), n := nCopyBytes) <> nCopyBytes THEN
+                srcAddr := ADR(GVL_motion.aUpload[nSegment, i, nSegmentPoint]), 
+				n := nCopyBytes) <> nCopyBytes THEN
                 xValid := FALSE;
             END_IF
         END_FOR
@@ -571,16 +570,16 @@ FOR i := 1 TO 4 DO
     // PositionType=ABSOLUTE；Position 传末点用于目标位置监控，不是让轴立即跑到末点。
     // 轴每拍具体走到哪里，由 Feed.Position 决定；首点定位已由 A 完成。
     // MAX(nCount,1)-1 保证空闲时 nCount=0 也只访问第 0 点，不发生 UDINT 下溢。
-                aEnable[i](Axis := Axes[i],
-                Execute := nState = cStateEnableSetpoint,
-                Position := aPosition[i, MAX(nCount, 1) - 1],
-                PositionType := POSITIONTYPE_ABSOLUTE);
-    // E. 关闭外部给定：状态 60 请求，先等所有开启请求 Busy 结束。
+  			    aEnable[i](Axis := Axes[i], 
+				Execute := nState = cStateEnableSetpoint,
+   		        Position := aPosition[i, MAX(nCount, 1) - 1], 
+				PositionType := POSITIONTYPE_ABSOLUTE);
+    // E. 关闭外部给定：状态 60 请求，先等所有开启请求 Busy 结束。 
     // xResetRequest 暂时撤销 Execute，下一拍恢复形成新上升沿，供关闭失败后重试。
     // 确认关闭后还需经过状态 70，才把轴交回基础手动控制。
-    aDisable[i](Axis := Axes[i],
-                Execute := (nState = cStateDisableSetpoint) AND NOT xEnablePending AND NOT xResetRequest);
-
+    aDisable[i](Axis := Axes[i], 
+				Execute := (nState = cStateDisableSetpoint) AND NOT xEnablePending AND NOT xResetRequest);
+				
     // 四轴仍执行同一阶段；只登记最先出错的轴，循环结束后统一改变状态。
     IF nBlockAxis = 0 THEN
         IF aMoveInit[i].Error AND (nState = cStateMoveToFirstPoint) THEN

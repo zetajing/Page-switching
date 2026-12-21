@@ -8,6 +8,8 @@ VAR
     tmHeartbeat : TON; // PLC 自复位心跳定时器，每约 500 ms 推进一次只读监控心跳。
     udiFault : UDINT; // 本扫描选出的完整故障码；轨迹组优先，其次为第一根故障轴。
     nFaultAxis : UINT; // 故障来源轴号：0 为组故障或无故障，1～4 为对应轴。
+    i : INT; // 汇总四轴配置、就绪及故障的循环轴号，范围 1～4。
+    Config : ST_AxisConfig; // 循环检查当前轴的配置副本；只读校验，不修改设备参数。
 END_VAR]]></Declaration>
     <Implementation><ST><![CDATA[// 1. 自复位 TON 每约 500 ms 产生一个扫描周期的 Q，不依赖上位机写入。
 // 心跳始终更新，不能因待机/故障而停住，否则 switch 会认为反馈已过期。
@@ -91,11 +93,38 @@ GVL_HMI.stMonitor.nFaultSource := GVL_motion.nFaultSource;
 GVL_HMI.stMonitor.nFaultState := GVL_motion.nFaultState;
 GVL_HMI.stMonitor.udiCleanupErrorId := GVL_motion.udiCleanupErrorId;
 GVL_HMI.stMonitor.nByteSize := SIZEOF(GVL_HMI.stMonitor);
-// 四轴共用同一份字段映射，轴号在调用处一一对应，保留原 ADS 字段名。
-PublishAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stMonitor.Axis1);
-PublishAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stMonitor.Axis2);
-PublishAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stMonitor.Axis3);
-PublishAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stMonitor.Axis4);
+GVL_HMI.stMonitor.Axis1.lrActualPosition := GVL_axis.Axis1.lrActualPosition;
+GVL_HMI.stMonitor.Axis1.lrSpeed := GVL_axis.Axis1.lrSpeed;
+GVL_HMI.stMonitor.Axis1.xHomed := GVL_axis.Axis1.xHomed;
+GVL_HMI.stMonitor.Axis1.xError := GVL_axis.Axis1.xError;
+GVL_HMI.stMonitor.Axis1.xPositiveLimit := GVL_axis.Axis1.xPositiveLimit;
+GVL_HMI.stMonitor.Axis1.xNegativeLimit := GVL_axis.Axis1.xNegativeLimit;
+GVL_HMI.stMonitor.Axis1.xOriginSignal := GVL_axis.Axis1.xOriginSignal;
+GVL_HMI.stMonitor.Axis1.xEnabled := GVL_axis.Axis1.xEnabled;
+GVL_HMI.stMonitor.Axis2.lrActualPosition := GVL_axis.Axis2.lrActualPosition;
+GVL_HMI.stMonitor.Axis2.lrSpeed := GVL_axis.Axis2.lrSpeed;
+GVL_HMI.stMonitor.Axis2.xHomed := GVL_axis.Axis2.xHomed;
+GVL_HMI.stMonitor.Axis2.xError := GVL_axis.Axis2.xError;
+GVL_HMI.stMonitor.Axis2.xPositiveLimit := GVL_axis.Axis2.xPositiveLimit;
+GVL_HMI.stMonitor.Axis2.xNegativeLimit := GVL_axis.Axis2.xNegativeLimit;
+GVL_HMI.stMonitor.Axis2.xOriginSignal := GVL_axis.Axis2.xOriginSignal;
+GVL_HMI.stMonitor.Axis2.xEnabled := GVL_axis.Axis2.xEnabled;
+GVL_HMI.stMonitor.Axis3.lrActualPosition := GVL_axis.Axis3.lrActualPosition;
+GVL_HMI.stMonitor.Axis3.lrSpeed := GVL_axis.Axis3.lrSpeed;
+GVL_HMI.stMonitor.Axis3.xHomed := GVL_axis.Axis3.xHomed;
+GVL_HMI.stMonitor.Axis3.xError := GVL_axis.Axis3.xError;
+GVL_HMI.stMonitor.Axis3.xPositiveLimit := GVL_axis.Axis3.xPositiveLimit;
+GVL_HMI.stMonitor.Axis3.xNegativeLimit := GVL_axis.Axis3.xNegativeLimit;
+GVL_HMI.stMonitor.Axis3.xOriginSignal := GVL_axis.Axis3.xOriginSignal;
+GVL_HMI.stMonitor.Axis3.xEnabled := GVL_axis.Axis3.xEnabled;
+GVL_HMI.stMonitor.Axis4.lrActualPosition := GVL_axis.Axis4.lrActualPosition;
+GVL_HMI.stMonitor.Axis4.lrSpeed := GVL_axis.Axis4.lrSpeed;
+GVL_HMI.stMonitor.Axis4.xHomed := GVL_axis.Axis4.xHomed;
+GVL_HMI.stMonitor.Axis4.xError := GVL_axis.Axis4.xError;
+GVL_HMI.stMonitor.Axis4.xPositiveLimit := GVL_axis.Axis4.xPositiveLimit;
+GVL_HMI.stMonitor.Axis4.xNegativeLimit := GVL_axis.Axis4.xNegativeLimit;
+GVL_HMI.stMonitor.Axis4.xOriginSignal := GVL_axis.Axis4.xOriginSignal;
+GVL_HMI.stMonitor.Axis4.xEnabled := GVL_axis.Axis4.xEnabled;
 
 // 自动页从同一帧读取确认进度和准备条件，不用写成功冒充就绪。
 GVL_HMI.stMonitor.nTrajectoryState := GVL_motion.nState;
@@ -124,76 +153,20 @@ GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesStopped
     AND NOT GVL_axis.Axis3.xBusy AND NOT GVL_axis.Axis4.xBusy;
 GVL_HMI.stMonitor.xAxisFault := GVL_axis.Axis1.xError OR GVL_axis.Axis2.xError
     OR GVL_axis.Axis3.xError OR GVL_axis.Axis4.xError;
-// 从轴 1 到轴 4 汇总配置、空闲和故障，沿用上面设置的初始状态。
-UpdateAxisSummary(nAxis := 1);
-UpdateAxisSummary(nAxis := 2);
-UpdateAxisSummary(nAxis := 3);
-UpdateAxisSummary(nAxis := 4);
-
-// 7. 手动诊断与原监控帧分开发布，沿用本扫描已更新的反馈心跳。
-GVL_HMI.stManualDiagnostics.nVersion := 1;
-GVL_HMI.stManualDiagnostics.nByteSize := SIZEOF(GVL_HMI.stManualDiagnostics);
-PublishManualAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis1);
-PublishManualAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis2);
-PublishManualAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis3);
-PublishManualAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stManualDiagnostics.Axis4);
-GVL_HMI.stManualDiagnostics.udiHeartbeat := GVL_HMI.stMonitor.udiHeartbeat;
+FOR i := 1 TO 4 DO
+    Config := GVL_motion.aConfig[i];
+    GVL_HMI.stMonitor.xConfigValid := GVL_HMI.stMonitor.xConfigValid
+        AND F_AxisConfigValid(Config)
+        AND (Config.lrInitVelocity > 0) AND (Config.lrInitVelocity <= Config.lrMaxVelocity)
+        AND (Config.lrStartTolerance >= 0) AND (Config.lrStartTolerance < 1.0E12);
+    GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesIdle
+        AND (GVL_sy.axis[i].Status.StandStill OR GVL_sy.axis[i].Status.Disabled)
+        AND NOT GVL_sy.axis[i].Status.Homing
+        AND NOT GVL_sy.axis[i].Status.Stopping AND NOT GVL_sy.axis[i].Status.ExtSetPointGenEnabled
+        AND NOT GVL_sy.axis[i].Status.IoDataInvalid;
+    GVL_HMI.stMonitor.xAxisFault := GVL_HMI.stMonitor.xAxisFault
+        OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
+END_FOR
 ]]></ST></Implementation>
-    <Method Name="PublishAxis" Id="{a10bb252-4093-42a0-abdd-82c980cd5792}">
-      <Declaration><![CDATA[METHOD PRIVATE PublishAxis
-// 直接读取基础轴块的反馈，并写入该轴的监控字段，不修改轴命令或状态。
-VAR_IN_OUT CONSTANT
-    AxisData : ST_AxisAds;
-END_VAR
-VAR_IN_OUT
-    AxisFeedback : ST_AxisMonitor;
-END_VAR
-]]></Declaration>
-      <Implementation><ST><![CDATA[AxisFeedback.lrActualPosition := AxisData.lrActualPosition;
-AxisFeedback.lrSpeed := AxisData.lrSpeed;
-AxisFeedback.xHomed := AxisData.xHomed;
-AxisFeedback.xError := AxisData.xError;
-AxisFeedback.xPositiveLimit := AxisData.xPositiveLimit;
-AxisFeedback.xNegativeLimit := AxisData.xNegativeLimit;
-AxisFeedback.xOriginSignal := AxisData.xOriginSignal;
-AxisFeedback.xEnabled := AxisData.xEnabled;
-]]></ST></Implementation>
-    </Method>
-    <Method Name="PublishManualAxis" Id="{5669E01B-2F3F-4548-9A3E-E0C5183CC1D2}">
-      <Declaration><![CDATA[METHOD PRIVATE PublishManualAxis
-VAR_IN_OUT CONSTANT
-    AxisData : ST_AxisAds;
-END_VAR
-VAR_IN_OUT
-    AxisFeedback : ST_ManualAxisDiagnostic;
-END_VAR
-]]></Declaration>
-      <Implementation><ST><![CDATA[// I/O 无效时保留原因码，运动位只取有效的 NC 实际反馈。
-AxisFeedback.xFeedbackValid := AxisData.xFeedbackValid;
-AxisFeedback.xMoving := AxisData.xFeedbackValid AND AxisData.xMotorRun;
-AxisFeedback.nJogBlockReason := AxisData.nJogBlockReason;
-]]></ST></Implementation>
-    </Method>
-    <Method Name="UpdateAxisSummary" Id="{80899950-47cb-48c1-a248-c3977f60f904}">
-      <Declaration><![CDATA[METHOD PRIVATE UpdateAxisSummary
-VAR_INPUT
-    nAxis : INT; // 固定传入 1～4 号轴。
-END_VAR
-]]></Declaration>
-      <Implementation><ST><![CDATA[// 使用 MAIN 本扫描应用的全局轴配置和 NC 状态。
-GVL_HMI.stMonitor.xConfigValid := GVL_HMI.stMonitor.xConfigValid
-    AND F_AxisConfigValid(GVL_motion.aConfig[nAxis])
-    AND (GVL_motion.aConfig[nAxis].lrInitVelocity > 0)
-    AND (GVL_motion.aConfig[nAxis].lrInitVelocity <= GVL_motion.aConfig[nAxis].lrMaxVelocity)
-    AND (GVL_motion.aConfig[nAxis].lrStartTolerance >= 0) AND (GVL_motion.aConfig[nAxis].lrStartTolerance < 1.0E12);
-GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesIdle
-    AND (GVL_sy.axis[nAxis].Status.StandStill OR GVL_sy.axis[nAxis].Status.Disabled)
-    AND NOT GVL_sy.axis[nAxis].Status.Homing
-    AND NOT GVL_sy.axis[nAxis].Status.Stopping AND NOT GVL_sy.axis[nAxis].Status.ExtSetPointGenEnabled
-    AND NOT GVL_sy.axis[nAxis].Status.IoDataInvalid;
-GVL_HMI.stMonitor.xAxisFault := GVL_HMI.stMonitor.xAxisFault
-    OR GVL_sy.axis[nAxis].Status.Error OR GVL_sy.axis[nAxis].Status.IoDataInvalid;
-]]></ST></Implementation>
-    </Method>
   </POU>
 </TcPlcObject>
