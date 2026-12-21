@@ -38,14 +38,18 @@ namespace Page_switching.panel
 
         private (double[] Frequency, double[] Density) ReadSpectrum()
         {
-            var rows = File.ReadAllLines(spectrumPath.Text).Where(x => !string.IsNullOrWhiteSpace(x)).Skip(1)
+            string[][] rows = File.ReadAllLines(spectrumPath.Text)
+                .Where(line => !string.IsNullOrWhiteSpace(line))
+                .Skip(1)
                 .Select(WaveSeriesFile.Fields).ToArray();
             if (rows.Length < 2 || rows.Any(x => x.Length < 2)) throw new InvalidDataException("波谱需有表头及至少两行频率/谱密度。");
-            var f = rows.Select(x => WaveSeriesFile.Number(x[0])).ToArray();
-            var s = rows.Select(x => WaveSeriesFile.Number(x[1])).ToArray();
-            if (f.Any(x => x < 0) || s.Any(x => x < 0) || f.Zip(f.Skip(1), (a, b) => b <= a).Any(x => x))
+            double[] frequencies = rows.Select(row => WaveSeriesFile.Number(row[0])).ToArray();
+            double[] densities = rows.Select(row => WaveSeriesFile.Number(row[1])).ToArray();
+            if (frequencies.Any(value => value < 0)
+                || densities.Any(value => value < 0)
+                || frequencies.Zip(frequencies.Skip(1), (first, next) => next <= first).Any(x => x))
                 throw new InvalidDataException("频率应非负且严格递增，谱密度应非负。");
-            return (f, s);
+            return (frequencies, densities);
         }
 
         private void Preview()
@@ -60,7 +64,11 @@ namespace Page_switching.panel
                 status.Text = $"已读取 {spectrum.Frequency.Length} 个频率点。";
                 OperationJournal.Record("自定义谱", spectrumPath.Text + "；" + status.Text);
             }
-            catch (Exception ex) { status.Text = "波谱读取失败：" + ex.Message; OperationJournal.Record("自定义谱", status.Text); }
+            catch (Exception ex)
+            {
+                status.Text = "波谱读取失败：" + ex.Message;
+                OperationJournal.Record("自定义谱", status.Text);
+            }
         }
 
         private async Task RunAsync()
