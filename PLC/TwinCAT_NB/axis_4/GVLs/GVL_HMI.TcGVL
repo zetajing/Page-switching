@@ -3,18 +3,24 @@
   <GVL Name="GVL_HMI" Id="{68E73C03-8702-4554-A9D6-BEDDB66BF83B}">
     <Declaration><![CDATA[{attribute 'qualified_only'}
 VAR_GLOBAL
-    // 整块只读监控接口；由 FB_HmiFeedback 在轴块执行后发布。
-    stMonitor : ST_MachineMonitor; // PLC 每扫描发布的整块只读监控帧，包含四轴实际状态与组反馈。
-    // 保留完整故障码及轨迹诊断；全部由 PLC 发布，上位机只读。
-    udiDetailedFaultCode : UDINT; // 完整错误码，不丢失高 16 位。
-    nFaultAxis : UINT; // 0 为组故障或无错误；1..4 为对应轴的首个错误。
-    nTrajectoryState : UINT; // 轨迹块内部 nState，区别于上述页面状态编码。
-    nCurrentPoint : UDINT; // PLC 发布的最近外部给定点号，从 0 开始，不表示机械轴实际到位。
-    nLoadedCount : UDINT; // PLC 发布的四轴已拼入执行表的点数。
-    nPointCount : UDINT; // PLC 发布的目标单轴总点数，不表示接收或执行进度。
-    xDataReady : BOOL; // PLC 发布的整表拼接完成标志，不表示数值校验或首点定位完成。
-    xTrajectoryBusy : BOOL; // PLC 发布的轨迹占轴标志，含校验、定位、执行和退出阶段。
-    stManualDiagnostics : ST_ManualDiagnostics; // 手动页单独读取，保留 stMonitor 原有的 164 字节布局。
+    // MAIN 的 A06 在四轴执行完后调用 FB_HmiFeedback。以下字段由 PLC 发布，上位机只读。
+    // 机器监控和手动页共用基础帧。读到数据后，还要检查版本、长度和心跳。
+    stMonitor : ST_MachineMonitor; // 版本 4，164 字节。包含控制权、四轴反馈和轨迹进度。
+
+    // 当前故障先看轨迹组，再按轴号 1～4 选择。完整码和来源轴配对使用。
+    udiDetailedFaultCode : UDINT; // 32 位完整码。基础帧的 uiWaveFaultCode 最大显示 65535。
+    nFaultAxis : UINT; // 1～4 表示来源轴。0 可能是组故障或无故障，需同时查看故障码。
+
+    // 以下是轨迹块的原始反馈。页面状态另见 stMonitor.nWaveState。
+    nTrajectoryState : UINT; // 对应 GVL_motion.nState，例如内部状态 30 对应页面状态 2。
+    nCurrentPoint : UDINT; // 最近下发的外部给定点号，从 0 开始。实际位置见各轴 lrActualPosition。
+    nLoadedCount : UDINT; // 四轴数据已拼入执行表的点数。
+    nPointCount : UDINT; // 每根轴的目标总点数。
+    xDataReady : BOOL; // 整表拼接完成，启动前仍需校验点位并完成首点定位。
+    xTrajectoryBusy : BOOL; // 轨迹占用轴，包含校验、定位、执行和退出阶段。
+
+    // 手动页单独读取扩展帧。心跳与基础帧一致时才合并本轮诊断。
+    stManualDiagnostics : ST_ManualDiagnostics; // 版本 1，24 字节。每轴提供运动位、反馈有效位和点动阻止原因。
 END_VAR]]></Declaration>
   </GVL>
 </TcPlcObject>
