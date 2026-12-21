@@ -52,7 +52,8 @@ VAR
     lrStopDeceleration : LREAL; // 本扫描停车减速度，单位为 NC 位置单位/秒²；参数无效时按 MC_Stop 默认规则处理。
 END_VAR]]></Declaration>
     <Implementation><ST><![CDATA[// ReadStatus 在 MAIN 开头统一执行，所有轴使用本周期反馈。
-// 分别保留两个许可输入，诊断可区分控制权丢失和设备运行许可失效。
+// xMotionPermit 是设备侧运行许可，xCanCommand 是控制权仲裁结果。
+// 两者分开保留，诊断可以区分“设备不允许运行”和“当前站点没有控制权”。
 xPermit := xMotionPermit AND xCanCommand;
 
 // 1. 回原/复位取上升沿；输入保持 TRUE 不会每扫描重复发起。
@@ -93,7 +94,8 @@ offset_move(Axis := Axis,
     Position := sensor_home.offset_position, Velocity := sensor_home.jog_speed,
     Acceleration := Config.lrMaxAcceleration, Deceleration := Config.lrStopDeceleration);
 
-// 5. 判断手动许可及拒绝原因。按原优先级判断，避免许可与诊断维护两套条件。
+// 5. 判断手动许可及拒绝原因。
+// 下面的顺序就是页面显示的优先级，修改顺序会改变现场看到的原因码。
 // 硬限位同时设置 xStopRequest；先报限位，现场可直接查触发的开关。
 Data.xFeedbackValid := NOT Axis.Status.IoDataInvalid;
 Data.nJogBlockReason := 0;
@@ -153,6 +155,7 @@ IF Data.nJogBlockReason = 0 THEN
 END_IF
 
 // 8. jogz 正向、jogf 负向，保持运行、释放减速；正反同时按下不运行。
+// 这里最终形成 MC_Jog 的两个布尔输入，前面的原因码只负责解释为什么不能运行。
 // CONTINOUS 是 Tc2_MC2 的实际枚举名称，采用这里传入的速度和动态参数。
 IF is_sensor_home_active THEN
     // 锁释放前只允许退回请求撤销锁，实际 JOG 要等 MC_Stop.Busy 清掉。
@@ -171,6 +174,7 @@ fbJog(Axis := Axis, JogForward := is_jog_forward, JogBackwards := is_jog_backwar
     Acceleration := Config.lrMaxAcceleration, Deceleration := Config.lrStopDeceleration);
 
 // 9. 反馈来源为 NC 实际状态和 MC 输出，不用上位机请求位代替执行结果。
+// 页面看到的是设备实际反馈，不是按钮当前是否按下。
 // xEnabled=Power.Status，xHomed=NC.Homed；ErrorID 依 NC/Power/Stop/Home/Jog/Reset 顺序取首项。
 Data.lrActualPosition := Axis.NcToPlc.ActPos;
 Data.lrSpeed := Axis.NcToPlc.ActVelo;
