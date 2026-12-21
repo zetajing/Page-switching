@@ -11,6 +11,8 @@ internal sealed class DatabaseSyncService
     private const int SYNC_DELAY_MS = 5000;
     private const int STOP_WAIT_SECONDS = 2;
     private const int BATCH_SIZE = 200;
+    private const string SYNC_COMPLETED = "已同步";
+
     internal static DatabaseSyncService Shared { get; } = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -206,6 +208,28 @@ internal sealed class DatabaseSyncService
                 await ImportAsync(path, () => SyncMonitorAsync(path, monitoring_root, monitoring_identity));
             }
 
+            foreach (WaveCaptureManifest manifest in WaveDataWorkspace.Shared.ListSessions())
+            {
+                if (!ShouldSyncSession(manifest, destination))
+                {
+                    continue;
+                }
+                await ImportAsync(manifest.CsvPath, () => SyncSensorAsync(manifest, destination));
+            }
+        }
+
+        private static bool ShouldSyncSession(WaveCaptureManifest manifest, string destination)
+        {
+            if (manifest.EndedAt is null)
+            {
+                return false;
+            }
+
+            // 旧版本只写过任务索引，或本次换了目标库，仍须补传明细。
+            bool has_synced_details =
+                manifest.SyncStatus == SYNC_COMPLETED
+                && manifest.DatabaseDetailVersion >= 1;
+            return !has_synced_details || manifest.DatabaseTarget != destination;
         }
 
         // 普通失败只影响当前文件，取消请求则结束整轮。
@@ -315,6 +339,40 @@ internal sealed class DatabaseSyncService
                 await WriteStreamAsync(DatabaseStore.AXIS_FEEDBACK, id, samples);
                 await SaveMetadataAsync(DatabaseStore.MONITOR_REPORTS, id, report.StartedAt, report).ConfigureAwait(false);
             });
+        }
+
+        private async Task SyncSensorAsync(WaveCaptureManifest manifest, string destination)
+        {
+            try
+            {
+                // 明细和索引都写入成功后，才允许把本地任务标记为已同步。
+                string id = manifest.SessionId.ToString("N");
+                var samples = DatabaseStore.SensorRecords(manifest);
+                await WriteStreamAsync(DatabaseStore.SENSOR_SAMPLES, id, samples);
+                var metadata = new
+                {
+                    manifest.SessionId,
+                    manifest.RunId,
+                    manifest.StartedAt,
+                    manifest.EndedAt,
+                    manifest.DeviceAddress,
+                    manifest.SampleRateHz,
+                    manifest.CalibrationVersion,
+                    manifest.Channels,
+                    manifest.SampleCount,
+                    manifest.CsvPath,
+                    manifest.IsLegacyImport,
+                    DataRecorded = true
+                };
+                await SaveMetadataAsync(DatabaseStore.SENSOR_SESSIONS, id, manifest.StartedAt, metadata).ConfigureAwait(false);
+                WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, null, destination);
+                Count++;
+            }
+            catch (Exception ex)
+            {
+                WaveDataWorkspace.Shared.MarkDatabaseSync(manifest, ex.Message, destination);
+                throw;
+            }
         }
 
         private Task SaveMetadataAsync(int kind, string id, DateTimeOffset timestamp, object metadata)

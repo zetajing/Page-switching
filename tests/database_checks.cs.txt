@@ -73,7 +73,7 @@ internal static class Program
         var savedRun = JsonSerializer.Deserialize<DatabaseWaveRun>(File.ReadAllText(Path.Combine(DatabaseArchive.Root, "runs", run.RunId.ToString("N") + ".json")))!;
         Check(savedRun.EndedAt is not null && savedRun.MonitorRunId == monitorId, "运行结束和监测关联落盘");
 
-        var stores = Enumerable.Range(0, 6).Select(_ => new FakeStore()).ToArray();
+        var stores = Enumerable.Range(0, 8).Select(_ => new FakeStore()).ToArray();
         bool enabled = false; string connection = "Server=fake;Database=Wave;Integrated Security=true";
         int opened = 0;
         var service = new DatabaseSyncService((kind, _) => { opened++; return stores[kind]; }, () => enabled, () => connection)
@@ -97,6 +97,28 @@ internal static class Program
         await service.SynchronizeAsync();
         Check(stores[0].Rows.Count == 202, "重建游标后记录仍不重复");
 
+        string sensorPath = Path.Combine(args[0], "sensor.csv");
+        var manifest = new WaveCaptureManifest { SessionId = Guid.NewGuid(), RunId = run.RunId, StartedAt = at, EndedAt = at.AddSeconds(1), Channels = new[] { 1 }, SampleCount = 401, CsvPath = sensorPath };
+        using (var writer = new StreamWriter(sensorPath))
+        {
+            writer.WriteLine("Timestamp,Channel,RawCount,CalibratedValue,CalibrationVersion");
+            for (int i = 0; i < 401; i++) writer.WriteLine($"{at:O},1,{i},{i},v1");
+        }
+        WaveDataWorkspace.Shared.Sessions.Add(manifest);
+        // 事务提交后丢失应答：本地仍未确认，重试先删除同批再写。
+        stores[6].FailAfterCommit = true;
+        await service.SynchronizeAsync();
+        Check(manifest.SyncStatus != "已同步" && stores[6].Rows.Count == 200, "提交后断线保留待补传");
+        await service.SynchronizeAsync();
+        Check(stores[6].Rows.Count == 401 && manifest.DatabaseDetailVersion == 1, "重试不重复并补全尾批");
+        Check(manifest.DatabaseTarget.Length == 64, "同步目标指纹");
+        int sensorWrites = stores[6].Writes;
+        await service.SynchronizeAsync();
+        Check(stores[6].Writes == sensorWrites, "已同步传感器不重复写");
+        Check(stores[5].Rows[0].ValueText.Contains("DataRecorded"), "传感器索引确认逐点入库");
+        Check(stores[6].Rows.All(r => r.Protocol == ProtocolKind.TcpSocket), "传感器保留来源协议");
+        Check(File.Exists(sensorPath), "SQL成功后仍保留本地数据");
+
         string axisFolder = Path.Combine(service.MonitoringRoot, "run"); Directory.CreateDirectory(axisFolder);
         string axisCsv = Path.Combine(axisFolder, "samples.csv");
         File.WriteAllText(axisCsv, "ReadCompletedAt,ReadMilliseconds,Heartbeat,AcceptedSequence,ControlOwner,Running,FeedbackInvalid,Outcome,Axis1Position,Axis1Speed,Axis2Position,Axis2Speed,Axis3Position,Axis3Speed,Axis4Position,Axis4Speed\n"
@@ -111,7 +133,7 @@ internal static class Program
         Check(stores[4].Rows.Count == 0, "正在运行的采样不提前标记完成");
         await DatabaseArchive.SaveJsonAsync(summary, new AxisMonitoringReport(monitorId, at, at.AddSeconds(2)), default);
         await service.SynchronizeAsync();
-        Check(stores[4].Rows.Count == 2 && stores[5].Rows.Count == 1, "结束后同步完整采样和报告");
+        Check(stores[4].Rows.Count == 2 && stores[7].Rows.Count == 1, "结束后同步完整采样和报告");
 
         // 模拟升级搬移归档和监测文件，已有 SQL 记录和游标应继续有效。
         string relocated = Path.Combine(args[0], "program");
@@ -126,10 +148,14 @@ internal static class Program
         Check(await service.SynchronizeAsync() == 0 && writes == stores.Sum(s => s.Writes), "搬移归档后沿用旧同步游标");
         Check(await DatabaseArchive.SaveWaveDataAsync(points, "搬移后.txt", default) == id, "搬移后点位标识稳定");
 
+        manifest.SampleCount++;
+        try { DatabaseStore.SensorRecords(manifest).ToArray(); throw new Exception("未验证数量"); }
+        catch (InvalidDataException) { Check(true, "损坏采样不伪报成功"); }
+        manifest.SampleCount--;
         foreach (var store in stores) store.Rows.Clear();
         connection = "Server=fake;Database=Wave2;Integrated Security=true";
         await service.SynchronizeAsync();
-        Check(stores[0].Rows.Count == 202, "更换数据库独立重放");
+        Check(stores[0].Rows.Count == 202 && stores[6].Rows.Count == 401, "更换数据库独立重放");
         using (var cts = new CancellationTokenSource())
         {
             cts.Cancel();

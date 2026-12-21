@@ -7,15 +7,8 @@ internal static class WaveCommandChecks
     internal static List<string> ForUpload(PlcMachineMonitor frame)
     {
         var reasons = new List<string>();
-        try
-        {
-            frame.ValidateWaveContract();
-        }
-        catch (InvalidOperationException ex)
-        {
-            reasons.Add(ex.Message);
-            return reasons;
-        }
+        try { frame.ValidateWaveContract(); }
+        catch (InvalidOperationException ex) { reasons.Add(ex.Message); return reasons; }
         if (frame.UploadBusy) reasons.Add("PLC 正在拼接轨迹。");
         if (frame.TrajectoryBusy) reasons.Add("PLC 轨迹任务尚未退出。");
         if (!frame.AxesIdle) reasons.Add("PLC 未确认四轴空闲，请检查轴忙状态和 NC 反馈。");
@@ -24,7 +17,7 @@ internal static class WaveCommandChecks
 
     internal static List<string> ForStart(PlcMachineMonitor frame, ushort station, uint readySequence)
     {
-        List<string> reasons = ForUpload(frame);
+        var reasons = ForUpload(frame);
         // 布局或行为版本不符时，不继续解释帧内的轴和点位字段。
         if (frame.Version != PlcMachineMonitor.LayoutVersion || frame.Size != PlcMachineMonitor.ByteSize
             || frame.BehaviorVersion != PlcMachineMonitor.ExpectedBehaviorVersion) return reasons;
@@ -43,39 +36,21 @@ internal static class WaveCommandChecks
     internal static List<string> ForPreparation(PlcMachineMonitor frame)
     {
         var reasons = new List<string>();
-        if (!frame.MotionPermit)
-        {
-            reasons.Add("PLC 运动许可未满足。");
-        }
-        if (!frame.ConfigValid)
-        {
-            reasons.Add("四轴全局参数无效，请检查 GVL_motion.aConfig[1..4]。");
-        }
-
-        PlcAxisMonitor[] axes = [frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4];
+        if (!frame.MotionPermit) reasons.Add("PLC 运动许可未满足。");
+        if (!frame.ConfigValid) reasons.Add("四轴全局参数无效，请检查 GVL_motion.aConfig[1..4]。");
+        var axes = new[] { frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4 };
         bool hasAlarm = false;
-        for (int axis_index = 0; axis_index < axes.Length; axis_index++)
+        for (int i = 0; i < axes.Length; i++)
         {
-            int axis_number = axis_index + 1;
-            PlcAxisMonitor axis = axes[axis_index];
-            if (!double.IsFinite(axis.ActualPosition))
-            {
-                reasons.Add($"轴 {axis_number} 位置反馈无效。");
-            }
-            if (!double.IsFinite(axis.Speed))
-            {
-                reasons.Add($"轴 {axis_number} 速度反馈无效。");
-            }
-            if (axis.Alarm)
+            if (!double.IsFinite(axes[i].ActualPosition)) reasons.Add($"轴 {i + 1} 位置反馈无效。");
+            if (!double.IsFinite(axes[i].Speed)) reasons.Add($"轴 {i + 1} 速度反馈无效。");
+            if (axes[i].Alarm)
             {
                 hasAlarm = true;
-                reasons.Add($"轴 {axis_number} 报警，请先处理故障。");
+                reasons.Add($"轴 {i + 1} 报警，请先处理故障。");
             }
         }
-        if (frame.AxisFault && !hasAlarm)
-        {
-            reasons.Add("PLC 汇总轴故障或 NC 反馈无效；具体轴请查看运行诊断或 TwinCAT。");
-        }
+        if (frame.AxisFault && !hasAlarm) reasons.Add("PLC 汇总轴故障或 NC 反馈无效；具体轴请查看运行诊断或 TwinCAT。");
         return reasons;
     }
 

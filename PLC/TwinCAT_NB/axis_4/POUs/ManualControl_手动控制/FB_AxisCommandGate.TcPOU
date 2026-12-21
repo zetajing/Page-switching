@@ -19,17 +19,14 @@ VAR CONSTANT
         jogf := FALSE, gohome := FALSE, reset := FALSE, lrJogSpeed := 0,
         xHomeWithOffset := FALSE, lrHomeOffset := 0);
 END_VAR]]></Declaration>
-    <Implementation><ST><![CDATA[// 第一步：确定命令来源。
-// 有授权时只读取一次本站邮箱，后面的字段全部来自这份副本。
-// 无授权或交接时使用空命令，避免继续执行上一个站点留下的按钮状态。
+    <Implementation><ST><![CDATA[// 有授权时取一次本站邮箱；无授权或交接时用空命令。
 IF (nStation >= 1) AND (nStation <= 3) THEN
     Command := GVL_control.aStation[nStation].aAxis[nAxis];
 ELSE
     Command := EmptyCommand;
 END_IF
 
-// 第二步：把命令副本写入基础轴块的命令区。
-// xStop 单独叠加控制端停车请求。它不依赖邮箱，失联时即使命令已清空也能停车。
+// 从同一处转交本轴命令。失联停车独立于邮箱，即使命令清空仍会传下去。
 Data.xStart := Command.xStart;
 Data.xStop := xStop OR Command.xStop;
 Data.jogz := Command.jogz;
@@ -37,7 +34,6 @@ Data.jogf := Command.jogf;
 Data.gohome := Command.gohome OR Command.xHomeWithOffset;
 // 普通回原优先，旧上位机不会带入邮箱里上一次的偏移值。
 Data.lrHomeOffset := 0;
-// 带偏移回原只在普通回原没有同时请求时传递偏移量。
 IF Command.xHomeWithOffset AND NOT Command.gohome THEN
     Data.lrHomeOffset := Command.lrHomeOffset;
 END_IF

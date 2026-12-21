@@ -14,14 +14,14 @@ public sealed partial class AxisService
     private const int HOME_PREPARATION_TIMEOUT_MILLISECONDS = 1000;
 
     // 单轴和全轴使用同一份设备许可，按钮只额外核对各自所需的地址。
-    private bool CanUseManualControls => !WaveOperationActive && IsConnected && HasControlAuthority;
+    private bool can_control_manually => !WaveOperationActive && IsConnected && HasControlAuthority;
 
     public bool CanControlAll
     {
         get
         {
             // 先检查公共条件，再逐轴检查符号；任意一项缺失都不能开放全轴操作。
-            if (!CanUseManualControls)
+            if (!can_control_manually)
             {
                 return false;
             }
@@ -44,8 +44,8 @@ public sealed partial class AxisService
     public bool CanControlAxis(int axisNumber)
     {
         ValidateAxisNumber(axisNumber);
-        AxisSymbolMap map = _options.AxisSymbols[axisNumber - 1];
-        if (!CanUseManualControls)
+        var map = _options.AxisSymbols[axisNumber - 1];
+        if (!can_control_manually)
         {
             return false;
         }
@@ -97,7 +97,7 @@ public sealed partial class AxisService
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            AdsClient client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+            var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
             RequireControlAuthority();
             if (WaveOperationActive)
             {
@@ -186,7 +186,7 @@ public sealed partial class AxisService
         await _operationGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            AdsClient client = GetManualCommandClient();
+            var client = GetManualCommandClient();
             string[] symbols;
             // 回原准备限时，避免参数读取长时间占住停止和心跳共用的 ADS 锁。
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -299,7 +299,7 @@ public sealed partial class AxisService
         ThrowIfDisposed();
         ValidateAxisNumber(axisNumber);
 
-        AxisSymbolMap map = _options.AxisSymbols[axisNumber - 1];
+        var map = _options.AxisSymbols[axisNumber - 1];
         var commandSymbol = positive ? map.JogPositiveCommand : map.JogNegativeCommand;
         if (string.IsNullOrWhiteSpace(commandSymbol) || (start && string.IsNullOrWhiteSpace(map.JogSpeedCommand)))
         {
@@ -309,7 +309,7 @@ public sealed partial class AxisService
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            AdsClient client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+            var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
             if (start)
             {
                 RequireControlAuthority();
@@ -347,7 +347,7 @@ public sealed partial class AxisService
     internal async Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken cancellationToken)
     {
         ValidateAxisNumber(axisNumber);
-        AxisSymbolMap map = _options.AxisSymbols[axisNumber - 1];
+        var map = _options.AxisSymbols[axisNumber - 1];
         string direction = positive ? map.JogPositiveCommand : map.JogNegativeCommand;
         string stopped = $"GVL_axis.Axis{axisNumber}.xStopped";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -363,8 +363,8 @@ public sealed partial class AxisService
                 string symbol = _options.SnapshotSymbol;
                 try
                 {
-                    AdsClient client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
-                    PlcMachineMonitor frame = await client.ReadAnyAsync<PlcMachineMonitor>(symbol, cancellationToken: token).ConfigureAwait(false);
+                    var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+                    var frame = await client.ReadAnyAsync<PlcMachineMonitor>(symbol, cancellationToken: token).ConfigureAwait(false);
                     frame.ValidateLayout();
                     // 清方向后首帧只作基线；PLC 必须刷新心跳，防止使用点动前的停稳值。
                     bool is_same_client = ReferenceEquals(previousClient, client);
@@ -434,7 +434,7 @@ public sealed partial class AxisService
     // 调用者持有 ADS 锁，状态检查和写入使用同一条控制连接。
     private AdsClient GetManualCommandClient()
     {
-        AdsClient client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+        var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
         RequireControlAuthority();
         if (WaveOperationActive)
             throw new InvalidOperationException("造波会话进行中，请先停止造波再手动操作。");

@@ -67,7 +67,7 @@ namespace Page_switching.panel
                     throw new InvalidOperationException("流函数和椭圆余弦选项请使用旧WP-5-6.exe方案。");
                 if (_generatorService.GenerationModeText != "WaveMaker 内置算法" && regularPage.regularTheoryComboBox.SelectedIndex == 1)
                     throw new InvalidOperationException("二阶Stokes选项仅用于WaveMaker内置算法。");
-                string output_path = RequireOutputPath(regularPage.regularOutputTextBox);
+                var outputPath = RequireOutputPath(regularPage.regularOutputTextBox);
                 var parameters = new RegularWaveParameters(
                     ParseDouble(regularPage.regularDepthTextBox, "水深", 0),
                     ParseDouble(regularPage.regularPeriodTextBox, "周期", 0),
@@ -84,7 +84,7 @@ namespace Page_switching.panel
                 regularPage.regularStatusLabel.Text = $"正在使用 {_generatorService.GenerationModeText} 生成规则波……";
                 var result = await _generatorService.GenerateRegularAsync(
                     parameters,
-                    output_path,
+                    outputPath,
                     _lifetimeCancellation.Token);
                 regularPage.regularPreview.UnitText = result.Unit;
                 regularPage.regularPreview.SetSamples(result.Samples, result.SampleInterval ?? parameters.TimeStep);
@@ -117,7 +117,7 @@ namespace Page_switching.panel
 
             try
             {
-                string output_path = RequireOutputPath(irregularPage.irregularOutputTextBox);
+                var outputPath = RequireOutputPath(irregularPage.irregularOutputTextBox);
                 var parameters = new IrregularWaveParameters(
                     ParseDouble(irregularPage.irregularDepthTextBox, "水深", 0),
                     ParseDouble(irregularPage.irregularSignificantPeriodTextBox, "有效周期", 0),
@@ -154,7 +154,7 @@ namespace Page_switching.panel
                 irregularPage.irregularStatusLabel.Text = $"正在使用 {_generatorService.GenerationModeText} 生成不规则波……";
                 var result = await _generatorService.GenerateIrregularAsync(
                     parameters,
-                    output_path,
+                    outputPath,
                     _lifetimeCancellation.Token);
                 irregularPage.irregularPreview.UnitText = result.Unit;
                 irregularPage.irregularPreview.SetSamples(result.Samples, result.SampleInterval ?? parameters.TimeStep);
@@ -215,9 +215,7 @@ namespace Page_switching.panel
                 throw new InvalidOperationException($"{caption}必须是有效数字。");
             }
 
-            bool is_out_of_range = value < minimum
-                || maximum.HasValue && value > maximum.Value;
-            if (is_out_of_range)
+            if (value < minimum || maximum.HasValue && value > maximum.Value)
             {
                 var range = maximum.HasValue ? $"，范围为 {minimum} 到 {maximum.Value}" : $"，必须大于等于 {minimum}";
                 throw new InvalidOperationException($"{caption}数值无效{range}。");

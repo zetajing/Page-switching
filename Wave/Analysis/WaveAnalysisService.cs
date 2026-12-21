@@ -8,9 +8,6 @@ internal sealed record WaveAnalysisResult(double[] Frequencies, double[] Measure
 // 内置频谱分析：去均值、Hann 窗、单边 FFT、谱平滑和上跨零波统计。
 internal static class WaveAnalysisService
 {
-    private const int MIN_ANALYSIS_SAMPLES = 64;
-    private const int MAX_ANALYSIS_SAMPLES = 4_194_304;
-
     internal static WaveAnalysisResult Analyze(WaveSeries series, double height, double period, double gamma,
         int spectrum, int smoothPasses, int smoothPoints)
     {
@@ -56,12 +53,12 @@ internal static class WaveAnalysisService
 
     private static void ValidateInputs(WaveSeries series, double height, double period, double gamma)
     {
-        if (series.Values.Length < MIN_ANALYSIS_SAMPLES)
+        if (series.Values.Length < 64)
         {
             throw new InvalidOperationException("频谱分析至少需要64个样本。");
         }
 
-        if (series.Values.Length > MAX_ANALYSIS_SAMPLES)
+        if (series.Values.Length > 4_194_304)
         {
             throw new InvalidOperationException("单次分析最多支持4194304个样本。");
         }
@@ -178,35 +175,26 @@ internal static class WaveAnalysisService
     // 基2 FFT，输入长度必须为2的幂。
     internal static void Transform(Complex[] values)
     {
-        int length = values.Length;
-        for (int index = 1, bit_reversed_index = 0; index < length; index++)
+        var n = values.Length;
+        for (int i = 1, j = 0; i < n; i++)
         {
-            int bit = length >> 1;
-            for (; (bit_reversed_index & bit) != 0; bit >>= 1)
-            {
-                bit_reversed_index ^= bit;
-            }
-            bit_reversed_index ^= bit;
-            if (index < bit_reversed_index)
-            {
-                (values[index], values[bit_reversed_index]) =
-                    (values[bit_reversed_index], values[index]);
-            }
+            var bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) (values[i], values[j]) = (values[j], values[i]);
         }
-        for (int transform_length = 2; transform_length <= length; transform_length <<= 1)
+        for (var length = 2; length <= n; length <<= 1)
         {
-            Complex step = Complex.FromPolarCoordinates(
-                1,
-                -2 * Math.PI / transform_length);
-            for (int start = 0; start < length; start += transform_length)
+            var step = Complex.FromPolarCoordinates(1, -2 * Math.PI / length);
+            for (var start = 0; start < n; start += length)
             {
-                Complex factor = Complex.One;
-                for (int offset = 0; offset < transform_length / 2; offset++)
+                var factor = Complex.One;
+                for (var j = 0; j < length / 2; j++)
                 {
-                    Complex even = values[start + offset];
-                    Complex odd = values[start + offset + transform_length / 2] * factor;
-                    values[start + offset] = even + odd;
-                    values[start + offset + transform_length / 2] = even - odd;
+                    var a = values[start + j];
+                    var b = values[start + j + length / 2] * factor;
+                    values[start + j] = a + b;
+                    values[start + j + length / 2] = a - b;
                     factor *= step;
                 }
             }
@@ -220,16 +208,13 @@ internal static class WaveAnalysisService
         for (int pass = 0; pass < passes; pass++)
         {
             double[] prefix = new double[values.Length + 1];
-            for (int index = 0; index < values.Length; index++)
-            {
-                prefix[index + 1] = prefix[index] + values[index];
-            }
+            for (var i = 0; i < values.Length; i++) prefix[i + 1] = prefix[i] + values[i];
             var next = new double[values.Length];
-            for (int index = 1; index < values.Length; index++)
+            for (var i = 1; i < values.Length; i++)
             {
-                int left = Math.Max(1, index - points / 2);
-                int right = Math.Min(values.Length, index + points / 2 + 1);
-                next[index] = (prefix[right] - prefix[left]) / (right - left);
+                var left = Math.Max(1, i - points / 2);
+                var right = Math.Min(values.Length, i + points / 2 + 1);
+                next[i] = (prefix[right] - prefix[left]) / (right - left);
             }
             // 光滑前后保持离散谱的总能量。
             var sum = next.Sum();

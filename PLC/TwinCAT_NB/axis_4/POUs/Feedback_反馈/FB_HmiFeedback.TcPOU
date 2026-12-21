@@ -28,30 +28,23 @@ ELSIF GVL_motion.xBusy THEN GVL_HMI.stMonitor.nControlMode := 2;
 ELSE GVL_HMI.stMonitor.nControlMode := 1;
 END_IF
 
-// 3. 组故障优先，其次取 Axis1..4 的第一个轴故障。
-// 每扫描重新选择，故障消失后立即清零，不保留旧故障码。
+// 3. 组故障优先，其次取 Axis1..4 的第一个轴故障。每扫描重算，故障消失就清零。
 udiFault := 0;
 nFaultAxis := 0;
 IF GVL_motion.xError THEN
     udiFault := GVL_motion.udiErrorId;
     nFaultAxis := GVL_motion.nFaultAxis;
 ELSIF GVL_axis.Axis1.xError THEN
-    udiFault := GVL_axis.Axis1.udiErrorId;
-    nFaultAxis := 1;
+    udiFault := GVL_axis.Axis1.udiErrorId; nFaultAxis := 1;
 ELSIF GVL_axis.Axis2.xError THEN
-    udiFault := GVL_axis.Axis2.udiErrorId;
-    nFaultAxis := 2;
+    udiFault := GVL_axis.Axis2.udiErrorId; nFaultAxis := 2;
 ELSIF GVL_axis.Axis3.xError THEN
-    udiFault := GVL_axis.Axis3.udiErrorId;
-    nFaultAxis := 3;
+    udiFault := GVL_axis.Axis3.udiErrorId; nFaultAxis := 3;
 ELSIF GVL_axis.Axis4.xError THEN
-    udiFault := GVL_axis.Axis4.udiErrorId;
-    nFaultAxis := 4;
+    udiFault := GVL_axis.Axis4.udiErrorId; nFaultAxis := 4;
 END_IF
 // 有错误标志但源块尚无错误码时，用 1010 表示轴/控制错误，避免“故障且码为零”。
-IF (GVL_motion.xError OR (nFaultAxis <> 0)) AND (udiFault = 0) THEN
-    udiFault := 1010;
-END_IF
+IF (GVL_motion.xError OR (nFaultAxis <> 0)) AND (udiFault = 0) THEN udiFault := 1010; END_IF
 GVL_HMI.udiDetailedFaultCode := udiFault;
 GVL_HMI.nFaultAxis := nFaultAxis;
 IF udiFault > UDINT#65535 THEN

@@ -25,27 +25,12 @@ public sealed class MachineMonitorService : IDisposable, IAsyncDisposable
 
     public MachineMonitorService(MachineMonitorOptions options)
     {
-        ValidateOptions(options);
-        _options = options;
-    }
-
-    private static void ValidateOptions(MachineMonitorOptions options)
-    {
         ArgumentNullException.ThrowIfNull(options);
-        if (string.IsNullOrWhiteSpace(options.SnapshotSymbol))
-        {
-            throw new ArgumentException("监控结构体地址不能为空。", nameof(options));
-        }
-
-        bool has_invalid_timeout = options.ConnectTimeoutMilliseconds <= 0
-            || options.OperationTimeoutMilliseconds <= 0
-            || options.RefreshTimeoutMilliseconds <= 0
-            || options.StaleAfterMilliseconds <= 0
-            || options.ReconnectIntervalMilliseconds <= 0;
-        if (has_invalid_timeout)
-        {
+        if (string.IsNullOrWhiteSpace(options.SnapshotSymbol)) throw new ArgumentException("监控结构体地址不能为空。", nameof(options));
+        if (options.ConnectTimeoutMilliseconds <= 0 || options.OperationTimeoutMilliseconds <= 0 ||
+            options.RefreshTimeoutMilliseconds <= 0 || options.StaleAfterMilliseconds <= 0 || options.ReconnectIntervalMilliseconds <= 0)
             throw new ArgumentException("监控超时必须大于零。", nameof(options));
-        }
+        _options = options;
     }
 
     // 显示前检查反馈时间与心跳，不能把历史数据当成实时状态。

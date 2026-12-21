@@ -85,7 +85,7 @@ namespace Page_switching.panel
                 double sample_rate = (double)rateInput.Value;
                 double water_depth = (double)depthInput.Value;
                 bool use_legacy_analysis = methodInput.SelectedIndex == 1;
-                string metadata = System.Text.Json.JsonSerializer.Serialize(new
+                var metadata = System.Text.Json.JsonSerializer.Serialize(new
                 {
                     Source = path,
                     Channel = channel,
@@ -216,18 +216,8 @@ namespace Page_switching.panel
                 status.Text = "已导出：" + dialog.FileName;
                 OperationJournal.Record("波浪分析", status.Text);
             }
-            catch (Exception ex)
-            {
-                status.Text = "导出失败：" + ex.Message;
-                OperationJournal.Record("波浪分析", status.Text);
-            }
-            finally
-            {
-                if (File.Exists(temporary))
-                {
-                    File.Delete(temporary);
-                }
-            }
+            catch (Exception ex) { status.Text = "导出失败：" + ex.Message; OperationJournal.Record("波浪分析", status.Text); }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
         private void ImportLegacyResults()
@@ -251,11 +241,7 @@ namespace Page_switching.panel
                 status.Text = "已导入旧结果；波高保留旧程序单位，未重新计算。";
                 OperationJournal.Record("波浪分析", status.Text + spectrum.FileName);
             }
-            catch (Exception ex)
-            {
-                status.Text = "旧结果导入失败：" + ex.Message;
-                OperationJournal.Record("波浪分析", status.Text);
-            }
+            catch (Exception ex) { status.Text = "旧结果导入失败：" + ex.Message; OperationJournal.Record("波浪分析", status.Text); }
         }
 
         internal void OpenSession(WaveCaptureManifest manifest, int? channel)

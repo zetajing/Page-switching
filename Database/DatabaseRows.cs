@@ -6,6 +6,7 @@ namespace Page_switching;
 internal static class DatabaseRows
 {
     private const int AXIS_FIELD_COUNT = 16;
+    private const int SENSOR_FIELD_COUNT = 5;
     private const int AXIS_EXTRA_COLUMNS = 2;
 
     internal static IEnumerable<object[]> AxisSamples(Guid monitorId, string path)
@@ -49,6 +50,47 @@ internal static class DatabaseRows
                 row[i + 2] = Number(fields[i]);
             }
             yield return row;
+        }
+    }
+
+    internal static IEnumerable<object[]> SensorSamples(WaveCaptureManifest manifest)
+    {
+        using var reader = new StreamReader(manifest.CsvPath);
+        bool is_header = true;
+        long index = 0;
+        foreach (var fields in Csv(reader))
+        {
+            if (is_header)
+            {
+                if (fields.Length != SENSOR_FIELD_COUNT || fields[0] != "Timestamp")
+                {
+                    throw new InvalidDataException("传感器CSV表头不符。");
+                }
+                is_header = false;
+                continue;
+            }
+
+            if (fields.Length != SENSOR_FIELD_COUNT)
+            {
+                throw new InvalidDataException("传感器CSV字段数不符。");
+            }
+
+            DateTimeOffset timestamp = DateTimeOffset.Parse(
+                fields[0], CultureInfo.InvariantCulture);
+            int channel = int.Parse(
+                fields[1], CultureInfo.InvariantCulture);
+            object raw_count = SmallInteger(fields[2]);
+            object calibrated_value = Number(fields[3]);
+            string calibration_version = fields[4];
+            yield return new object[]
+            {
+                manifest.SessionId, index++, timestamp, channel, raw_count, calibrated_value, calibration_version
+            };
+        }
+
+        if (index != manifest.SampleCount)
+        {
+            throw new InvalidDataException("传感器样本数与任务记录不一致，未标记同步成功。");
         }
     }
 

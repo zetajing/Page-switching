@@ -5,10 +5,6 @@ namespace Page_switching;
 // 停止与退出：先取消旧任务，确认实际停稳，再释放停止位和会话。
 public sealed partial class AxisService
 {
-    private const int STOP_OPERATION_TIMEOUT_MS = 30000;
-    private const int STOP_CONFIRM_TIMEOUT_MS = 20000;
-    private const int STOP_BLOCK_EXIT_TIMEOUT_MS = 5000;
-    private const int SHUTDOWN_WAIT_TIMEOUT_MS = 35000;
     public async Task StopWaveAsync()
     {
         RequireControlAuthority();
@@ -23,26 +19,16 @@ public sealed partial class AxisService
         }
         try
         {
-            try
-            {
-                await pending;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine(ex);
-            }
+            try { await pending; } catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
             await StopWaveCoreAsync();
         }
-        finally
-        {
-            _waveStopRequested = false;
-        }
+        finally { _waveStopRequested = false; }
     }
 
     private async Task StopWaveCoreAsync()
     {
         await _waveStopGate.WaitAsync();
-        using var timeout = new CancellationTokenSource(STOP_OPERATION_TIMEOUT_MS);
+        using var timeout = new CancellationTokenSource(30000);
         try
         {
             RequireControlAuthority();
@@ -56,12 +42,12 @@ public sealed partial class AxisService
             // 必须看到停止请求之后的新 PLC 心跳帧，不能用请求前的旧“静止”值确认。
             await WaitWaveFrameAsync(f => f.Heartbeat != stopFrame.Heartbeat
                 && !f.TrajectoryBusy && !f.UploadBusy && f.AxesStopped,
-                STOP_CONFIRM_TIMEOUT_MS, "停止确认", timeout.Token, allowError: true);
+                20000, "停止确认", timeout.Token, allowError: true);
             await SetWaveAxisCommandsAsync(enable: null, stop: false, timeout.Token);
             await WaveWriteAsync("GVL_motion.xStop", DataType.Bool, false, timeout.Token);
             // MC_Stop 在保持 Execute 时可能仍 Busy；停稳后撤请求，再等块退出。
             await WaitWaveFrameAsync(f => f.AxesIdle && !f.TrajectoryBusy && !f.UploadBusy,
-                STOP_BLOCK_EXIT_TIMEOUT_MS, "停止块退出", timeout.Token, allowError: true);
+                5000, "停止块退出", timeout.Token, allowError: true);
             await WaveWriteAsync(StationPrefix + ".xWaveSession", DataType.Bool, false, timeout.Token);
             _waveStatus = new("已停止", 0, false, false);
         }
@@ -70,10 +56,7 @@ public sealed partial class AxisService
             _waveFailSafe = true;
             throw;
         }
-        finally
-        {
-            _waveStopGate.Release();
-        }
+        finally { _waveStopGate.Release(); }
     }
 
     // 程序退出先尝试停止；失败后由 PLC 的独立心跳检测接管，不自动重新连接启动。
@@ -81,19 +64,13 @@ public sealed partial class AxisService
     {
         if (_waveStopRequested)
         {
-            long until = Environment.TickCount64 + SHUTDOWN_WAIT_TIMEOUT_MS;
+            var until = Environment.TickCount64 + 35000;
             while (_waveStopRequested && Environment.TickCount64 < until) await Task.Delay(50);
             return;
         }
         if (!_waveActive) return;
-        try
-        {
-            await StopWaveAsync();
-        }
-        catch (Exception ex)
-        {
-            OperationJournal.Record("造波", "退出时停止未确认：" + ex.Message);
-        }
+        try { await StopWaveAsync(); }
+        catch (Exception ex) { OperationJournal.Record("造波", "退出时停止未确认：" + ex.Message); }
     }
 
 }

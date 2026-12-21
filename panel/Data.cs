@@ -111,7 +111,7 @@ public partial class Data : UserControl
             string short_id = manifest.SessionId.ToString("N")[..8];
             string channels = string.Join(", ", manifest.Channels.Select(number => $"CH{number}"));
             DataRow row = sessionGridRows.Rows.Add(short_id, started_at.ToString("yyyy-MM-dd HH:mm:ss"),
-                channels, manifest.SampleCount.ToString("N0"), "仅本地保存");
+                channels, manifest.SampleCount.ToString("N0"), manifest.SyncStatus);
             _sessionManifests[row] = manifest;
             if (selected_row is null && manifest.SessionId == selected_id)
             {

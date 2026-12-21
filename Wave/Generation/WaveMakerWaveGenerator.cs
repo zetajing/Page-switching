@@ -6,8 +6,8 @@ namespace Page_switching;
 // 它不依赖外部 WFast.exe，输出格式与外部方案保持一致。
 internal static class WaveMakerWaveGenerator
 {
-    private const double GRAVITY = 9.80665;
-    private const int SPECTRUM_COMPONENT_COUNT = 512;
+    private const double Gravity = 9.80665;
+    private const int ComponentCount = 512;
 
     // 按 WaveMaker.Core 的规则波模型生成固定数量的采样点。
     public static IReadOnlyList<double> GenerateRegular(RegularWaveParameters parameters)
@@ -18,19 +18,19 @@ internal static class WaveMakerWaveGenerator
             throw new InvalidOperationException("规则波周期必须大于 0，波高不能小于 0。");
         }
 
-        double duration = (parameters.SampleCount - 1) * parameters.TimeStep;
-        double wave_number = parameters.TheoryCode == 2
+        var duration = (parameters.SampleCount - 1) * parameters.TimeStep;
+        var waveNumber = parameters.TheoryCode == 2
             ? SolveWaveNumber(parameters.Period, parameters.WaterDepth)
             : 0.0;
-        double[] samples = new double[parameters.SampleCount];
-        for (int index = 0; index < samples.Length; index++)
+        var samples = new double[parameters.SampleCount];
+        for (var index = 0; index < samples.Length; index++)
         {
-            double time = index * parameters.TimeStep;
-            double phase = 2.0 * Math.PI * time / parameters.Period;
+            var time = index * parameters.TimeStep;
+            var phase = 2.0 * Math.PI * time / parameters.Period;
             samples[index] = parameters.TheoryCode switch
             {
                 1 => parameters.WaveHeight / 2.0 * Math.Cos(phase),
-                2 => GetStokesValue(parameters.WaveHeight, phase, wave_number, parameters.WaterDepth),
+                2 => GetStokesValue(parameters.WaveHeight, phase, waveNumber, parameters.WaterDepth),
                 3 => GetSolitaryValue(parameters.WaveHeight, parameters.WaterDepth, duration / 2.0, time),
                 _ => throw new InvalidOperationException("流函数和椭圆余弦波请在系统配置中选择旧WP-5-6.exe方案。")
             };
@@ -60,41 +60,41 @@ internal static class WaveMakerWaveGenerator
         }
 
         // WaveMaker 的 IrregularWaveGenerator 接收频率范围；这里沿用页面输入的周期范围。
-        double frequency_minimum = 1.0 / parameters.MaximumPeriod;
-        double frequency_maximum = 1.0 / parameters.MinimumPeriod;
-        Func<double, double> density = CreateSpectrum(parameters);
-        double frequency_interval = (frequency_maximum - frequency_minimum) / SPECTRUM_COMPONENT_COUNT;
-        double[] frequencies = new double[SPECTRUM_COMPONENT_COUNT];
-        double[] amplitudes = new double[SPECTRUM_COMPONENT_COUNT];
-        double[] phases = new double[SPECTRUM_COMPONENT_COUNT];
+        var frequencyMinimum = 1.0 / parameters.MaximumPeriod;
+        var frequencyMaximum = 1.0 / parameters.MinimumPeriod;
+        var density = CreateSpectrum(parameters);
+        var frequencyInterval = (frequencyMaximum - frequencyMinimum) / ComponentCount;
+        var frequencies = new double[ComponentCount];
+        var amplitudes = new double[ComponentCount];
+        var phases = new double[ComponentCount];
         var random = new SplitMix64(parameters.RandomSeed);
 
-        for (int index = 0; index < SPECTRUM_COMPONENT_COUNT; index++)
+        for (var index = 0; index < ComponentCount; index++)
         {
-            double frequency = frequency_minimum + ((index + 0.5) * frequency_interval);
-            double spectral_density = density(frequency);
-            if (!double.IsFinite(spectral_density) || spectral_density < 0)
+            var frequency = frequencyMinimum + ((index + 0.5) * frequencyInterval);
+            var spectralDensity = density(frequency);
+            if (!double.IsFinite(spectralDensity) || spectralDensity < 0)
             {
                 throw new InvalidOperationException("内置频谱计算产生了无效谱密度。");
             }
 
             frequencies[index] = frequency;
-            amplitudes[index] = Math.Sqrt(2.0 * spectral_density * frequency_interval);
+            amplitudes[index] = Math.Sqrt(2.0 * spectralDensity * frequencyInterval);
             phases[index] = random.NextUnitInterval() * 2.0 * Math.PI;
         }
 
-        double[] samples = new double[parameters.SampleCount];
-        for (int sample_index = 0; sample_index < samples.Length; sample_index++)
+        var samples = new double[parameters.SampleCount];
+        for (var sampleIndex = 0; sampleIndex < samples.Length; sampleIndex++)
         {
-            double time = sample_index * parameters.TimeStep;
-            double value = 0.0;
-            for (int component_index = 0; component_index < SPECTRUM_COMPONENT_COUNT; component_index++)
+            var time = sampleIndex * parameters.TimeStep;
+            var value = 0.0;
+            for (var componentIndex = 0; componentIndex < ComponentCount; componentIndex++)
             {
-                value += amplitudes[component_index] * Math.Cos(
-                    (2.0 * Math.PI * frequencies[component_index] * time) + phases[component_index]);
+                value += amplitudes[componentIndex] * Math.Cos(
+                    (2.0 * Math.PI * frequencies[componentIndex] * time) + phases[componentIndex]);
             }
 
-            samples[sample_index] = value;
+            samples[sampleIndex] = value;
         }
 
         return samples;
@@ -233,27 +233,27 @@ internal static class WaveMakerWaveGenerator
     // 计算孤立波在指定时间的高程。
     private static double GetSolitaryValue(double height, double depth, double peakTime, double time)
     {
-        double celerity = Math.Sqrt(GRAVITY * (depth + height));
-        double alpha = Math.Sqrt((3.0 * height) / (4.0 * Math.Pow(depth, 3)));
-        double sech = 1.0 / Math.Cosh(alpha * celerity * (time - peakTime));
+        var celerity = Math.Sqrt(Gravity * (depth + height));
+        var alpha = Math.Sqrt((3.0 * height) / (4.0 * Math.Pow(depth, 3)));
+        var sech = 1.0 / Math.Cosh(alpha * celerity * (time - peakTime));
         return height * sech * sech;
     }
 
     // 用二分法求解线性色散关系中的波数。
     private static double SolveWaveNumber(double period, double depth)
     {
-        double omega = 2.0 * Math.PI / period;
-        double lower = 0.0;
-        double upper = Math.Max(omega * omega / GRAVITY, omega / Math.Sqrt(GRAVITY * depth));
-        while (GRAVITY * upper * Math.Tanh(upper * depth) < omega * omega)
+        var omega = 2.0 * Math.PI / period;
+        var lower = 0.0;
+        var upper = Math.Max(omega * omega / Gravity, omega / Math.Sqrt(Gravity * depth));
+        while (Gravity * upper * Math.Tanh(upper * depth) < omega * omega)
         {
             upper *= 2.0;
         }
 
         for (var iteration = 0; iteration < 100; iteration++)
         {
-            double current = (lower + upper) / 2.0;
-            double value = GRAVITY * current * Math.Tanh(current * depth) - omega * omega;
+            var current = (lower + upper) / 2.0;
+            var value = Gravity * current * Math.Tanh(current * depth) - omega * omega;
             if (Math.Abs(value) < 1e-12 * omega * omega)
             {
                 return current;

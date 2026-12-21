@@ -9,8 +9,6 @@ internal sealed record WaveSeries(double[] Values, double Interval, int Channel)
 // 统一把采集文件转换为米、采样间隔和通道号，分析服务不直接处理文件格式。
 internal static class WaveSeriesFile
 {
-    private const double MILLIMETRES_TO_METRES = 0.001;
-
     internal static double Number(string value)
     {
         string text = value.Trim();
@@ -78,21 +76,20 @@ internal static class WaveSeriesFile
                     File.ReadAllText(manifest_path))
                 : null;
             double scale = session?.IsLegacyImport == true
-                ? (legacyMillimetres ? MILLIMETRES_TO_METRES : 1)
-                : MILLIMETRES_TO_METRES;
+                ? (legacyMillimetres ? 0.001 : 1) : 0.001;
             var values = new List<double>();
             var times = new List<double>();
             DateTimeOffset? first_time = null;
             foreach (var line in lines.Skip(1))
             {
-                string[] row = Fields(line);
+                var row = Fields(line);
                 if (row.Length < 5) throw new InvalidDataException("采集记录列数不完整。");
-                int sample_channel = Integer(row[1]);
-                if (sample_channel is < 1 or > 6) throw new InvalidDataException("采集记录通道号必须为1–6。");
-                if (sample_channel != channel) continue;
+                var sampleChannel = Integer(row[1]);
+                if (sampleChannel is < 1 or > 6) throw new InvalidDataException("采集记录通道号必须为1–6。");
+                if (sampleChannel != channel) continue;
                 if (string.IsNullOrEmpty(row[3]))
                     throw new InvalidDataException("所选通道有未标定的原始计数，不能当作真实波高分析。");
-                DateTimeOffset time = DateTimeOffset.Parse(row[0], CultureInfo.InvariantCulture);
+                var time = DateTimeOffset.Parse(row[0], CultureInfo.InvariantCulture);
                 first_time ??= time;
                 times.Add((time - first_time.Value).TotalSeconds);
                 values.Add(Number(row[3]) * scale);
