@@ -11,6 +11,9 @@ public sealed record WaveOperationStatus(string Stage, double Fraction, bool Act
 // 运行主线：核对本次表 → 使能及必要回原 → 启动和等待执行结束。
 public sealed partial class AxisService
 {
+    private const int AXIS_ENABLE_TIMEOUT_MS = 10000;
+    private const int AXIS_HOME_TIMEOUT_MS = 120000;
+    private const int WAVE_START_TIMEOUT_MS = 120000;
     private DatabaseWaveRun? _databaseRun; // 只关联本次运行的归档，不参与运动条件判断。
 
     public Task StartWaveAsync(CancellationToken cancellationToken = default) =>
@@ -23,7 +26,7 @@ public sealed partial class AxisService
     // 启动主线只有三步：核对本次点位表、准备四轴、启动并等待执行结束。
     private async Task StartWaveCoreAsync(CancellationToken token)
     {
-        var frame = await ReadWaveFrameAsync(token);
+        PlcMachineMonitor frame = await ReadWaveFrameAsync(token);
         WaveCommandChecks.ThrowIfBlocked(GetWaveStartBlockReasons(frame));
         // PLC 已不做整表数值检查；参数改变后必须重新预检、下发，不能沿用旧结论。
         await VerifyWaveAxisLimitsAsync(token);
@@ -43,22 +46,30 @@ public sealed partial class AxisService
         {
             CheckPreparation(f);
             return f.Axis1.Enabled && f.Axis2.Enabled && f.Axis3.Enabled && f.Axis4.Enabled && f.AxesIdle;
-        }, 10000, "四轴使能", token);
-        var axes = new[] { frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4 };
+        }, AXIS_ENABLE_TIMEOUT_MS, "四轴使能", token);
+        PlcAxisMonitor[] axes = [frame.Axis1, frame.Axis2, frame.Axis3, frame.Axis4];
         _waveStatus = new("正在回原未就绪轴", 0, true, false);
-        for (int i = 0; i < axes.Length; i++)
+        for (int axis_index = 0; axis_index < axes.Length; axis_index++)
         {
-            if (axes[i].Homed) continue;
-            var symbol = $"{StationPrefix}.aAxis[{i + 1}].gohome";
+            if (axes[axis_index].Homed)
+            {
+                continue;
+            }
+
+            int axis_number = axis_index + 1;
+            string symbol = $"{StationPrefix}.aAxis[{axis_number}].gohome";
             await WaveWriteAsync(symbol, DataType.Bool, true, token);
-            try { await Task.Delay(50, token); }
+            try
+            {
+                await Task.Delay(50, token);
+            }
             finally { await WaveWriteAsync(symbol, DataType.Bool, false, CancellationToken.None); }
         }
         return await WaitWaveFrameAsync(f =>
         {
             CheckPreparation(f);
             return f.AxesIdle && f.Axis1.Homed && f.Axis2.Homed && f.Axis3.Homed && f.Axis4.Homed;
-        }, 120000, "四轴回原", token);
+        }, AXIS_HOME_TIMEOUT_MS, "四轴回原", token);
     }
 
     private async Task ExecuteWaveAsync(uint pointCount, CancellationToken token)
@@ -73,7 +84,7 @@ public sealed partial class AxisService
             _databaseRun = DatabaseArchive.AttachMonitor(_databaseRun, monitor.RunId);
         await PulseWaveAsync("xStart", token);
         await WaitWaveFrameAsync(f => f.AcceptedSequence == _waveReadySequence && f.TrajectoryBusy,
-            120000, "轨迹启动确认", token);
+            WAVE_START_TIMEOUT_MS, "轨迹启动确认", token);
         var sequence = _waveReadySequence;
         _waveReadySequence = 0; // 一次消费；完成或停止后必须重新发送。
         await WaitWaveFrameAsync(f =>

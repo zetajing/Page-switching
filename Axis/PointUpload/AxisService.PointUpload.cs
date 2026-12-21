@@ -6,6 +6,10 @@ namespace Page_switching;
 // 点位下发：写独立段、等待接收确认并请求拼表；本文件不启动轴运动。
 public sealed partial class AxisService
 {
+    private const int POINTS_PER_SEGMENT = 100000;
+    private const ushort SAMPLE_TIME_MICROSECONDS = 2000;
+    private const int UPLOAD_CONFIRM_TIMEOUT_MS = 5000;
+    private const int ASSEMBLE_TIMEOUT_MS = 30000;
     private uint _waveSequence;
     private volatile uint _waveReadySequence; // 上传任务写入，页面读取；只保留服务中的这一份序号。
     private AxisTrajectoryLimits[]? _waveValidatedLimits; // 已下发表使用的四轴参数；启动前核对是否变化。
@@ -28,7 +32,7 @@ public sealed partial class AxisService
     {
         ArgumentNullException.ThrowIfNull(signal);
         // 调用前复制一份，防止外部数组在后台上传期间被更改。
-        var points = signal.Positions.ToArray();
+        double[] points = signal.Positions.ToArray();
         if (points.Length is < 4 or > WaveTrajectoryFile.MaximumPoints)
             throw new InvalidDataException("点位数量必须为 4～2,100,000；数值和运动限制在下发前统一预检。");
         return RunWaveOperationAsync(token => UploadWaveCoreAsync(points, signal.FileName, token), cancellationToken);
@@ -40,7 +44,7 @@ public sealed partial class AxisService
         _waveReadySequence = 0;
         _waveValidatedLimits = null;
         _databaseDataId = null;
-        var frame = await ReadWaveFrameAsync(token);
+        PlcMachineMonitor frame = await ReadWaveFrameAsync(token);
         WaveCommandChecks.ThrowIfBlocked(WaveCommandChecks.ForUpload(frame));
         _waveStatus = new("正在读取轴参数并检查点位", 0, true, false);
         // 各段只计真实耗时，不加等待、不改批次；后续按现场日志定位性能瓶颈。
@@ -62,12 +66,10 @@ public sealed partial class AxisService
         await PulseWaveAsync("xClear", token);
         await WaitWaveFrameAsync(f => f.ReceivedCount == 0 && f.LoadedCount == 0 && !f.DataReady && !f.Error,
             5000, "清除旧轨迹", token);
-        _waveSequence = Math.Max(_waveSequence, Math.Max(frame.AcceptedSequence, frame.ReceivedSequence));
-        do { _waveSequence = unchecked(_waveSequence + 1); }
-        while (_waveSequence == 0 || _waveSequence == frame.AcceptedSequence || _waveSequence == frame.ReceivedSequence);
+        _waveSequence = GetNextUploadSequence(frame);
         elapsed.Restart();
         await WaveWriteAsync("GVL_motion.nPointCount", DataType.UInt32, (uint)points.Length, token);
-        await WaveWriteAsync("GVL_motion.nSampleTimeUs", DataType.UInt16, (ushort)2000, token);
+        await WaveWriteAsync("GVL_motion.nSampleTimeUs", DataType.UInt16, SAMPLE_TIME_MICROSECONDS, token);
         await WaveWriteAsync("GVL_motion.udiUploadSequence", DataType.UInt32, _waveSequence, token);
         foreach (var chunk in WaveTransferChunks.Create(points.Length))
         {
@@ -92,12 +94,12 @@ public sealed partial class AxisService
             }, token);
             _waveStatus = new("正在发送", chunk.Completed / (double)(points.Length * 4L), true, false) { IsSending = true };
             if (!chunk.EndOfSegment) continue;
-            await WaveWriteAsync("GVL_motion.nUploadOffset", DataType.UInt32, (uint)(chunk.Segment * 100000), token);
+            await WaveWriteAsync("GVL_motion.nUploadOffset", DataType.UInt32, (uint)(chunk.Segment * POINTS_PER_SEGMENT), token);
             await WaveWriteAsync("GVL_motion.nUploadCount", DataType.UInt32, (uint)chunk.SegmentCount, token);
             await PulseWaveAsync("xUpload", token);
-            var expected = (uint)(chunk.Segment * 100000 + chunk.SegmentCount);
+            uint expected = (uint)(chunk.Segment * POINTS_PER_SEGMENT + chunk.SegmentCount);
             await WaitWaveFrameAsync(f => f.ReceivedSequence == _waveSequence && f.ReceivedCount == expected,
-                5000, "等待本段接收确认", token);
+                UPLOAD_CONFIRM_TIMEOUT_MS, "等待本段接收确认", token);
         }
         OperationJournal.Record("造波耗时", $"点位传输及分段确认：{elapsed.Elapsed.TotalMilliseconds:F1} ms，上传序号 {_waveSequence}。");
         elapsed.Restart();
@@ -108,7 +110,7 @@ public sealed partial class AxisService
             _waveStatus = new("PLC 正在拼接", f.LoadedCount / (double)points.Length, true, false);
             return f.DataReady && !f.UploadBusy && f.LoadedCount == points.Length
                 && f.ReceivedSequence == _waveSequence && f.UploadStation == ControlStationCode;
-        }, 30000, "PLC 拼接", token);
+        }, ASSEMBLE_TIMEOUT_MS, "PLC 拼接", token);
         OperationJournal.Record("造波耗时", $"请求拼表至就绪确认：{elapsed.Elapsed.TotalMilliseconds:F1} ms，上传序号 {_waveSequence}。");
         _waveReadySequence = _waveSequence;
         _waveValidatedLimits = limits;
@@ -128,5 +130,21 @@ public sealed partial class AxisService
         var current = await ReadWaveAxisLimitsAsync(token);
         if (_waveValidatedLimits is null || !_waveValidatedLimits.SequenceEqual(current))
             throw new InvalidOperationException("PLC 轴参数在下发后发生变化，请重新发送点位，通过预检后再开始。");
+    }
+
+    private uint GetNextUploadSequence(PlcMachineMonitor frame)
+    {
+        uint sequence = Math.Max(
+            _waveSequence,
+            Math.Max(frame.AcceptedSequence, frame.ReceivedSequence));
+        do
+        {
+            sequence = unchecked(sequence + 1);
+        }
+        while (sequence == 0
+            || sequence == frame.AcceptedSequence
+            || sequence == frame.ReceivedSequence);
+
+        return sequence;
     }
 }
