@@ -24,7 +24,7 @@ public sealed partial class AxisService
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var client = GetConnectedClient();
+            AdsClient? client = GetConnectedClient();
             if (client is null)
             {
                 ResetManualHeartbeat();
@@ -32,9 +32,9 @@ public sealed partial class AxisService
             }
 
             // 四轴共用一次基础读取，先核对整帧布局，再判断是否收到当前连接的新心跳。
-            var frame = await client.ReadAnyAsync<PlcMachineMonitor>(
+            PlcMachineMonitor frame = await client.ReadAnyAsync<PlcMachineMonitor>(
                 _options.SnapshotSymbol, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var snapshots = frame.ToAxisSnapshots();
+            AxisSnapshot[] snapshots = frame.ToAxisSnapshots();
             string? feedback_error = CheckManualHeartbeat(client, frame.Heartbeat);
             if (feedback_error is not null)
             {
@@ -80,7 +80,7 @@ public sealed partial class AxisService
         timeout.CancelAfter(MANUAL_DIAGNOSTICS_TIMEOUT_MS);
         try
         {
-            var frame = await client.ReadAnyAsync<PlcManualDiagnostics>(PlcManualDiagnostics.Symbol,
+            PlcManualDiagnostics frame = await client.ReadAnyAsync<PlcManualDiagnostics>(PlcManualDiagnostics.Symbol,
                 cancellationToken: timeout.Token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             bool is_expected_version = frame.Version == PlcManualDiagnostics.LayoutVersion;
@@ -173,11 +173,11 @@ public sealed partial class AxisService
 
     private IReadOnlyList<AxisSnapshot> CreateUnavailableSnapshots(string status)
     {
-        var snapshots = new AxisSnapshot[Axes.Count];
-        for (int i = 0; i < snapshots.Length; i++)
+        AxisSnapshot[] snapshots = new AxisSnapshot[Axes.Count];
+        for (int axis_index = 0; axis_index < snapshots.Length; axis_index++)
         {
-            int axis_number = i + 1;
-            snapshots[i] = new AxisSnapshot(axis_number) { StatusText = status };
+            int axis_number = axis_index + 1;
+            snapshots[axis_index] = new AxisSnapshot(axis_number) { StatusText = status };
         }
         return snapshots;
     }

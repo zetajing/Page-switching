@@ -33,11 +33,7 @@ public sealed class MachineMonitorOptions
         }
 
         // 旧配置没有这一项，或填写的不是正整数时，沿用原来的 3 秒超时。
-        string? configured_timeout = settings["AdsMonitorRefreshTimeoutMs"];
-        if (!int.TryParse(configured_timeout, out int refresh_timeout_ms) || refresh_timeout_ms <= 0)
-        {
-            refresh_timeout_ms = DEFAULT_REFRESH_TIMEOUT_MS;
-        }
+        int refresh_timeout_ms = ReadRefreshTimeout(settings);
 
         return new MachineMonitorOptions
         {
@@ -47,5 +43,17 @@ public sealed class MachineMonitorOptions
             RefreshTimeoutMilliseconds = refresh_timeout_ms,
             SnapshotSymbol = axisOptions.SnapshotSymbol
         };
+    }
+
+    private static int ReadRefreshTimeout(NameValueCollection settings)
+    {
+        string? configured_timeout = settings["AdsMonitorRefreshTimeoutMs"];
+        if (int.TryParse(configured_timeout, out int refresh_timeout_ms)
+            && refresh_timeout_ms > 0)
+        {
+            return refresh_timeout_ms;
+        }
+
+        return DEFAULT_REFRESH_TIMEOUT_MS;
     }
 }

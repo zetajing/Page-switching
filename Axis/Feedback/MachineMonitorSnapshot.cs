@@ -80,7 +80,8 @@ public sealed record MachineMonitorSnapshot
     {
         get
         {
-            if (!IsConnected || !Heartbeat.IsAvailable)
+            bool has_live_feedback = IsConnected && Heartbeat.IsAvailable;
+            if (!has_live_feedback)
             {
                 return false;
             }
@@ -116,8 +117,8 @@ public sealed record MachineMonitorSnapshot
     // 保留心跳计数本身，界面仍可显示当前值和停滞原因。
     internal MachineMonitorSnapshot WithoutMachineAvailability(MachineMonitorQuality quality, string reason)
     {
-        var unavailable_axes = new MachineAxisSnapshot[Axes.Count];
-        for (int index = 0; index < Axes.Count; index++)
+        MachineAxisSnapshot[] unavailable_axes = new MachineAxisSnapshot[Axes.Count];
+        for (int index = 0; index < unavailable_axes.Length; index++)
         {
             unavailable_axes[index] = Axes[index].WithoutAvailability(reason);
         }
