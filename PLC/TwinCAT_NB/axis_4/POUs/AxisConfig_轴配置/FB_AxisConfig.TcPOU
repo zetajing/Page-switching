@@ -6,41 +6,63 @@
 // 当前值仅用于虚拟轴调试；接实机时须按实际 NC 单位、行程和动态参数重新配置。
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[// 空闲反馈来自上一扫描；当前扫描的运动锁和 I/O 有效性由 MAIN 的 A02 更新。
-// 等待有效停稳、轴块/轨迹/拼表空闲，以及点动、回原、轨迹启动请求释放。
-IF GVL_HMI.stMonitor.xAxesIdle AND NOT GVL_control.xLocked AND NOT GVL_control.xFeedbackInvalid
+      <ST><![CDATA[// MAIN 每次扫描都调用本块。以下条件全部满足时重新写入四轴参数，否则沿用原值。
+// 1. xAxesIdle 来自上次扫描。交接锁和反馈有效性已由本次 A02 更新。
+IF GVL_HMI.stMonitor.xAxesIdle
+    AND NOT GVL_control.xLocked
+    AND NOT GVL_control.xFeedbackInvalid
     AND NOT GVL_motion.xBusy AND NOT GVL_motion.xUploadBusy AND NOT GVL_motion.xStart
-    // 再直接确认当前 NC 停稳，避免使用上扫描空闲值时漏掉新出现的无效速度。
+
+    // 2. 逐轴复核本次 NC 状态。未使能的轴也可更新参数，但同样要检查实际速度。
     AND (GVL_sy.axis[1].Status.StandStill OR GVL_sy.axis[1].Status.Disabled)
     AND (GVL_sy.axis[2].Status.StandStill OR GVL_sy.axis[2].Status.Disabled)
     AND (GVL_sy.axis[3].Status.StandStill OR GVL_sy.axis[3].Status.Disabled)
     AND (GVL_sy.axis[4].Status.StandStill OR GVL_sy.axis[4].Status.Disabled)
+
+    // 3. 四轴实际速度的绝对值都要在停稳容差内，单位为 NC 位置单位/秒。
     AND (ABS(GVL_sy.axis[1].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[2].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[3].NcToPlc.ActVelo) <= 0.000001)
     AND (ABS(GVL_sy.axis[4].NcToPlc.ActVelo) <= 0.000001) THEN
-    // 各轴回原速度在此单独填写。保留 0 表示尚未确认，模式二会拒绝启动。
+
+    // 4. 同一行的两个下标必须对应同一根轴。四轴均保留模式一（MC_Direct）。
+    // 模式二的速度、方向、行程和超时尚未配置，is_enabled 保持 FALSE。
     ApplyAxisConfig(Config := GVL_motion.aConfig[1], sensor := GVL_motion.aSensorHome[1],
-        home_velocity := 0, is_enabled := FALSE, approach_direction := 0,
-        max_travel := 0, search_timeout := T#0MS);
+        home_velocity := 0,
+        is_enabled := FALSE,
+        approach_direction := 0,
+        max_travel := 0,
+        search_timeout := T#0MS);
+
     ApplyAxisConfig(Config := GVL_motion.aConfig[2], sensor := GVL_motion.aSensorHome[2],
-        home_velocity := 0, is_enabled := FALSE, approach_direction := 0,
-        max_travel := 0, search_timeout := T#0MS);
+        home_velocity := 0,
+        is_enabled := FALSE,
+        approach_direction := 0,
+        max_travel := 0,
+        search_timeout := T#0MS);
+
     ApplyAxisConfig(Config := GVL_motion.aConfig[3], sensor := GVL_motion.aSensorHome[3],
-        home_velocity := 0, is_enabled := FALSE, approach_direction := 0,
-        max_travel := 0, search_timeout := T#0MS);
+        home_velocity := 0,
+        is_enabled := FALSE,
+        approach_direction := 0,
+        max_travel := 0,
+        search_timeout := T#0MS);
+
     ApplyAxisConfig(Config := GVL_motion.aConfig[4], sensor := GVL_motion.aSensorHome[4],
-        home_velocity := 0, is_enabled := FALSE, approach_direction := 0,
-        max_travel := 0, search_timeout := T#0MS);
+        home_velocity := 0,
+        is_enabled := FALSE,
+        approach_direction := 0,
+        max_travel := 0,
+        search_timeout := T#0MS);
 END_IF
 ]]></ST>
     </Implementation>
     <Method Name="ApplyAxisConfig" Id="{2555b10c-af62-4982-9877-469081f33075}">
       <Declaration><![CDATA[METHOD PRIVATE ApplyAxisConfig
 VAR_INPUT
-    home_velocity : LREAL;
+    home_velocity : LREAL; // 模式二寻原和偏移定位的速度，单位为 NC 位置单位/秒。
     is_enabled : BOOL; // TRUE 选择模式二。
-    approach_direction : SINT; // 最后触边方向，正向 1，负向 -1。
+    approach_direction : SINT; // 最后接近原点开关的方向，正向 1，负向 -1。
     max_travel : LREAL; // 包含折返与偏移的总行程。
     search_timeout : TIME; // 覆盖整个回原过程。
 END_VAR
@@ -49,16 +71,20 @@ VAR_IN_OUT
     Config : ST_AxisConfig; // 直接更新所选轴的全局配置。
 END_VAR
 ]]></Declaration>
-      <Implementation><ST><![CDATA[// 四根虚拟轴使用同一组调试参数，200/12000 仅为虚拟轴调试值。
+      <Implementation><ST><![CDATA[// Config 和 sensor 直接引用调用处指定的全局数组元素。
+// 以下为模拟轴参数。位置沿用 NC 单位，速度按每秒计，加减速度按每秒平方计。
 Config.lrMinPosition := -200;
 Config.lrMaxPosition := 200;
 Config.lrMaxVelocity := 200;
 Config.lrMaxAcceleration := 12000;
 Config.lrStopDeceleration := 100;
+
+// 首点定位速度与位置容差。模式二也用这个容差检查偏移到位和设零反馈。
 Config.lrInitVelocity := 10;
 Config.lrStartTolerance := 10;
+
+// 模式二的速度存入轴配置，开关、方向、行程和超时存入同轴的寻原配置。
 Config.lrHomeVelocity := home_velocity;
-// 和速度一起在空闲时更新，四轴仍使用各自原有的 ADS 符号。
 sensor.is_enabled := is_enabled;
 sensor.approach_direction := approach_direction;
 sensor.max_travel := max_travel;

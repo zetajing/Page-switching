@@ -5,8 +5,10 @@
 VAR_INPUT
     Config : ST_AxisConfig; // 本轴参数，只读取调用方传入的值。
 END_VAR]]></Declaration>
-    <Implementation><ST><![CDATA[// 只校验位置范围，供手动方向限制使用。
-F_AxisPositionValid := (Config.lrMinPosition >= -1.0E12) AND (Config.lrMaxPosition <= 1.0E12)
+    <Implementation><ST><![CDATA[// 这里只检查配置的上下界。即使速度参数无效，轴块仍可用有效的位置范围限制方向。
+// 两端允许取到 ±1.0E12，但最小位置必须严格小于最大位置。实际轴位置由轴块比较。
+F_AxisPositionValid := (Config.lrMinPosition >= -1.0E12)
+    AND (Config.lrMaxPosition <= 1.0E12)
     AND (Config.lrMinPosition < Config.lrMaxPosition);
 ]]></ST></Implementation>
   </POU>

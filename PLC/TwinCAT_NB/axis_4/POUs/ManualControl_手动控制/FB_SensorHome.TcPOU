@@ -2,31 +2,36 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_SensorHome" Id="{8F688B32-F96E-45BE-B710-147D79F2148D}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_SensorHome
+// 模式二的寻原状态机。FB_AxisControl 传入反馈并执行本块给出的点动、校准和定位请求。
+// 调试时先看 state，再看 error_id。is_reference_incomplete 为 TRUE 时仍禁止用当前零点启动轨迹。
 VAR_INPUT
-    is_start : BOOL;
-    is_reset : BOOL;
-    is_cancelled : BOOL;
-    is_stopped : BOOL;
-    is_stop_locked : BOOL;
-    is_jogging : BOOL;
+    is_start : BOOL; // 由轴块筛选后的模式二启动脉冲。
+    is_reset : BOOL; // 空闲时清除故障码，不会确认零点。
+    is_cancelled : BOOL; // 轴块汇总的取消条件，包括许可丢失、停止请求和反馈异常。
+    is_stopped : BOOL; // 轴块已确认停稳，此时停车锁可能仍未释放。
+    is_stop_locked : BOOL; // 来自 MC_Stop.Busy，锁释放后才允许校准和偏移定位。
+    is_jogging : BOOL; // 点动块忙且 NC 反馈正在运动。
     is_homed : BOOL;
-    is_reference_done : BOOL;
+
+    is_reference_done : BOOL; // 独立校准实例已完成清除校准或设零。
     has_reference_error : BOOL;
-    is_standard_home_done : BOOL;
+    is_standard_home_done : BOOL; // 模式一回原完成，空闲时可解除未完成标志。
     is_offset_done : BOOL;
     has_offset_error : BOOL;
+
     is_positive_limit : BOOL;
     is_negative_limit : BOOL;
-    is_home_sensor : BOOL;
+    is_home_sensor : BOOL; // 原点开关接通。与正负限位分开判断。
     can_jog_forward : BOOL;
     can_jog_backward : BOOL;
+
     actual_position : LREAL;
     max_velocity : LREAL;
-    home_velocity : LREAL;
+    home_velocity : LREAL; // 取自本轴 Config.lrHomeVelocity，单位为 NC 位置单位/秒。
     min_position : LREAL;
     max_position : LREAL;
-    home_offset : LREAL;
-    position_tolerance : LREAL;
+    home_offset : LREAL; // 相对第一次设零位置的有符号偏移，0 表示不做偏移定位。
+    position_tolerance : LREAL; // 到位及零点读回允许的误差，单位与实际位置一致。
 END_VAR
 VAR_IN_OUT CONSTANT
     settings : ST_SensorHomeConfig;
@@ -36,11 +41,11 @@ VAR_OUTPUT
     is_aborting : BOOL;
     is_jog_forward : BOOL;
     is_jog_backward : BOOL;
-    can_release_limit_stop : BOOL;
+    can_release_limit_stop : BOOL; // 仅用于单侧限位退回，实际点动还要经过轴块的停车检查。
     is_reset_reference : BOOL;
     is_set_reference : BOOL;
     is_move_offset : BOOL;
-    is_reference_incomplete : BOOL;
+    is_reference_incomplete : BOOL; // 启动后置位。中止后仍保留，防止把临时零点当成最终零点。
     jog_speed : LREAL;
     offset_position : LREAL;
     error_id : UDINT;
@@ -57,6 +62,8 @@ VAR CONSTANT
     WAIT_OFFSET_STOP : USINT := 75;
     SET_FINAL_ZERO : USINT := 80;
     ABORTING : USINT := 90;
+
+    // error_id 使用下列故障码，0 表示当前没有记录故障。
     ERROR_SETTINGS : UDINT := 16#F101;
     ERROR_NOT_READY : UDINT := 16#F102;
     ERROR_SENSORS : UDINT := 16#F103;
@@ -66,6 +73,7 @@ VAR CONSTANT
     ERROR_REFERENCE : UDINT := 16#F107;
     ERROR_CANCELLED : UDINT := 16#F108;
     ERROR_OFFSET : UDINT := 16#F109;
+
     MAX_POSITION_VALUE : LREAL := 1.0E12;
 END_VAR
 VAR
@@ -73,10 +81,10 @@ VAR
     watchdog : TON;
     active_timeout : TIME;
     max_travel : LREAL;
-    travelled : LREAL;
+    travelled : LREAL; // 每次累加实际位置变化的绝对值，折返不会抵消已走行程。
     previous_position : LREAL;
-    is_approach_forward : BOOL;
-    has_seen_cam : BOOL;
+    is_approach_forward : BOOL; // 最后接近开关的方向。探测阶段沿相反方向运动。
+    has_seen_cam : BOOL; // 本轮是否已经见过原点开关接通，用来识别离开感应区。
 END_VAR]]></Declaration>
     <Implementation><ST><![CDATA[// 每扫描撤销未在当前阶段重新给出的命令，异常时也会立即释放 JOG。
 is_jog_forward := FALSE;
@@ -84,33 +92,52 @@ is_jog_backward := FALSE;
 is_reset_reference := FALSE;
 is_set_reference := FALSE;
 is_move_offset := FALSE;
-watchdog(IN := (state <> IDLE) AND (state <> ABORTING), PT := active_timeout);
-IF (state <> IDLE) AND (state <> ABORTING) THEN CheckRun(); END_IF
 
+// 先检查整次寻原的超时和联锁。CheckRun 若中止，本次 CASE 直接处理 ABORTING。
+watchdog(IN := (state <> IDLE) AND (state <> ABORTING), PT := active_timeout);
+IF (state <> IDLE) AND (state <> ABORTING) THEN
+    CheckRun();
+END_IF
+
+// 每次只执行一个分支。分支内更新 state 后，下一扫描才进入新分支。
 CASE state OF
     IDLE: // 0 等待请求，接单时检查并锁存参数
-        IF is_reset THEN error_id := 0; END_IF
-        IF is_standard_home_done THEN is_reference_incomplete := FALSE; END_IF
-        IF is_start THEN StartSearch(); END_IF
+        IF is_reset THEN
+            error_id := 0;
+        END_IF
+        IF is_standard_home_done THEN
+            is_reference_incomplete := FALSE;
+        END_IF
+        IF is_start THEN
+            StartSearch();
+        END_IF
+
     RESET_REFERENCE: // 10 清除旧回原标志
         ResetReference();
-    PROBE: // 20 反向退出感应区，或到达该侧限位
+
+    PROBE: // 20 沿最终接近方向的反方向探测，见过开关并离开感应区或碰到该侧限位后等待换向
         IF (is_approach_forward AND is_negative_limit)
             OR (NOT is_approach_forward AND is_positive_limit) THEN
             state := WAIT_TURN;
         ELSIF has_seen_cam AND NOT is_home_sensor THEN
             state := WAIT_TURN;
         ELSE
-            IF is_home_sensor THEN has_seen_cam := TRUE; END_IF
+            IF is_home_sensor THEN
+                has_seen_cam := TRUE;
+            END_IF
             JogInDirection(NOT is_approach_forward);
         END_IF
+
     WAIT_TURN: // 30 停稳并确认开关断开后才能换向
         IF is_stopped THEN
-            IF is_home_sensor THEN AbortSearch(ERROR_SENSORS);
-            ELSE state := APPROACH;
+            IF is_home_sensor THEN
+                AbortSearch(ERROR_SENSORS);
+            ELSE
+                state := APPROACH;
             END_IF
         END_IF
-    APPROACH: // 40 固定方向触边，触发只用于停车
+
+    APPROACH: // 40 按指定方向接近开关。只有点动中触发才进入停稳等待，此处不设零
         IF (is_approach_forward AND is_positive_limit)
             OR (NOT is_approach_forward AND is_negative_limit) THEN
             AbortSearch(ERROR_DIRECTION);
@@ -121,14 +148,17 @@ CASE state OF
         ELSE
             AbortSearch(ERROR_SENSORS);
         END_IF
+
     WAIT_ZERO: // 50 等停稳后再设零
         IF is_positive_limit OR is_negative_limit THEN
             AbortSearch(ERROR_SENSORS);
         ELSIF is_stopped THEN
             state := SET_ZERO;
         END_IF
+
     SET_ZERO: // 60 第一次设零，无偏移时结束
         ConfirmZero();
+
     MOVE_OFFSET: // 70 从中间零点定位到偏移值
         IF is_offset_done THEN
             state := WAIT_OFFSET_STOP;
@@ -138,6 +168,7 @@ CASE state OF
         ELSE
             is_move_offset := NOT is_stop_locked;
         END_IF
+
     WAIT_OFFSET_STOP: // 75 停稳并复核到位误差
         IF is_stopped THEN
             IF ABS(actual_position - offset_position) <= position_tolerance THEN
@@ -146,24 +177,32 @@ CASE state OF
                 AbortSearch(ERROR_OFFSET);
             END_IF
         END_IF
+
     SET_FINAL_ZERO: // 80 把偏移后的当前位置设为零
         ConfirmZero();
-    ABORTING: // 90 中止后等停稳
-        IF is_stopped THEN state := IDLE; END_IF
+
+    ABORTING: // 90 等待停稳后回到空闲，保留故障码和未完成标志
+        IF is_stopped THEN
+            state := IDLE;
+        END_IF
 END_CASE
+
+// 输出按更新后的状态计算。中止等待停稳期间仍占用本轴。
 is_busy := state <> IDLE;
 is_aborting := state = ABORTING;
-// 若从限位上开始，先释放已停稳的停车锁，校准完成后才允许实际 JOG。
+
+// 正限位只允许向负方向退回，负限位只允许向正方向退回。两侧同时触发时不释放。
+// 清除旧校准时也要检查退回方向，否则停车锁与校准会相互等待。
 can_release_limit_stop := (is_positive_limit AND NOT is_negative_limit
-    AND (is_jog_backward OR (((state = RESET_REFERENCE) OR is_reset_reference)
-    AND can_jog_backward)))
+    AND (is_jog_backward
+        OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_backward)))
     OR (is_negative_limit AND NOT is_positive_limit
-    AND (is_jog_forward OR (((state = RESET_REFERENCE) OR is_reset_reference)
-    AND can_jog_forward)));
+        AND (is_jog_forward
+            OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_forward)));
 ]]></ST></Implementation>
     <Method Name="StartSearch" Id="{BECB1403-C41F-4C05-AC0A-015AB4E4122F}">
       <Declaration><![CDATA[METHOD PRIVATE StartSearch]]></Declaration>
-      <Implementation><ST><![CDATA[// 锁存确认过的配置，运行中的在线修改不能改变速度、方向或时限。
+      <Implementation><ST><![CDATA[// 启动前依次检查配置、轴状态、偏移和开关组合。任何一项失败都留在空闲状态。
 IF NOT ((settings.approach_direction = 1) OR (settings.approach_direction = -1))
     OR NOT ((home_velocity > 0) AND (home_velocity <= max_velocity))
     OR NOT ((settings.max_travel > 0) AND (settings.max_travel < MAX_POSITION_VALUE))
@@ -171,10 +210,13 @@ IF NOT ((settings.approach_direction = 1) OR (settings.approach_direction = -1))
     error_id := ERROR_SETTINGS;
     RETURN;
 END_IF
+
 IF is_cancelled OR NOT is_stopped OR NOT (ABS(actual_position) < MAX_POSITION_VALUE) THEN
     error_id := ERROR_NOT_READY;
     RETURN;
 END_IF
+
+// 偏移目标必须在轴范围内，偏移距离也不能超过整次寻原允许的总行程。
 IF NOT ((home_offset >= min_position) AND (home_offset <= max_position)
     AND (ABS(home_offset) <= settings.max_travel)) THEN
     error_id := ERROR_OFFSET;
@@ -185,11 +227,14 @@ IF (home_offset <> 0) AND NOT ((position_tolerance > 0)
     error_id := ERROR_OFFSET;
     RETURN;
 END_IF
+
 IF (is_positive_limit AND is_negative_limit)
     OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
     error_id := ERROR_SENSORS;
     RETURN;
 END_IF
+
+// 检查通过后保存本次速度、行程上限、超时、方向和偏移，后续扫描沿用这些值。
 error_id := 0;
 jog_speed := home_velocity;
 max_travel := settings.max_travel;
@@ -206,37 +251,60 @@ state := RESET_REFERENCE;
     </Method>
     <Method Name="ResetReference" Id="{ED272C47-E3DA-4339-9959-3B6479367918}">
       <Declaration><![CDATA[METHOD PRIVATE ResetReference]]></Declaration>
-      <Implementation><ST><![CDATA[IF (is_positive_limit AND NOT can_jog_backward)
+      <Implementation><ST><![CDATA[// 若起点就在限位上，必须有可用的退回方向。等停车锁释放后再清除旧校准。
+IF (is_positive_limit AND NOT can_jog_backward)
     OR (is_negative_limit AND NOT can_jog_forward) THEN
     AbortSearch(ERROR_DIRECTION);
     RETURN;
 END_IF
-IF is_stop_locked THEN RETURN; END_IF
+IF is_stop_locked THEN
+    RETURN;
+END_IF
 is_reset_reference := TRUE;
-IF is_reference_done AND NOT is_homed THEN state := PROBE; END_IF
+IF is_reference_done AND NOT is_homed THEN
+    state := PROBE;
+END_IF
 ]]></ST></Implementation>
     </Method>
     <Method Name="CheckRun" Id="{EF0083BB-13A5-4860-A0D2-AE8F04682301}">
       <Declaration><![CDATA[METHOD PRIVATE CheckRun]]></Declaration>
-      <Implementation><ST><![CDATA[IF is_cancelled THEN AbortSearch(ERROR_CANCELLED); RETURN; END_IF
-IF has_reference_error THEN AbortSearch(ERROR_REFERENCE); RETURN; END_IF
-IF watchdog.Q THEN AbortSearch(ERROR_TIMEOUT); RETURN; END_IF
+      <Implementation><ST><![CDATA[// 按顺序检查，遇到第一项异常就返回，避免后续故障覆盖原因码。
+IF is_cancelled THEN
+    AbortSearch(ERROR_CANCELLED);
+    RETURN;
+END_IF
+IF has_reference_error THEN
+    AbortSearch(ERROR_REFERENCE);
+    RETURN;
+END_IF
+IF watchdog.Q THEN
+    AbortSearch(ERROR_TIMEOUT);
+    RETURN;
+END_IF
+
+// 从偏移定位到最终设零，定位异常或触发任一限位都按偏移失败处理。
 IF (state >= MOVE_OFFSET) AND (state <= SET_FINAL_ZERO) THEN
     IF has_offset_error OR is_positive_limit OR is_negative_limit THEN
         AbortSearch(ERROR_OFFSET);
         RETURN;
     END_IF
 END_IF
+
 IF (is_positive_limit AND is_negative_limit)
     OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
     AbortSearch(ERROR_SENSORS);
     RETURN;
 END_IF
-// 两次设零都是坐标跳变，不能计入实走行程。
-IF (state = SET_ZERO) OR (state = SET_FINAL_ZERO) THEN RETURN; END_IF
+
+// 设零改变坐标读数，跳过这两个阶段。其余阶段累计每次扫描的实际位移。
+IF (state = SET_ZERO) OR (state = SET_FINAL_ZERO) THEN
+    RETURN;
+END_IF
 travelled := travelled + ABS(actual_position - previous_position);
 previous_position := actual_position;
-IF NOT (travelled <= max_travel) THEN AbortSearch(ERROR_TRAVEL); END_IF
+IF NOT (travelled <= max_travel) THEN
+    AbortSearch(ERROR_TRAVEL);
+END_IF
 ]]></ST></Implementation>
     </Method>
     <Method Name="JogInDirection" Id="{BFE739E9-1DF0-451B-867A-BE1178BD7CD8}">
@@ -255,12 +323,19 @@ END_IF
     </Method>
     <Method Name="ConfirmZero" Id="{7B7C1662-EAF0-4912-B861-9BB22AE13BA5}">
       <Declaration><![CDATA[METHOD PRIVATE ConfirmZero]]></Declaration>
-      <Implementation><ST><![CDATA[is_set_reference := TRUE;
-IF NOT (is_reference_done AND is_homed) THEN RETURN; END_IF
+      <Implementation><ST><![CDATA[// 状态 60 和 80 共用此方法。先等校准完成且 NC 确认已回原，再判断是否需要偏移。
+is_set_reference := TRUE;
+IF NOT (is_reference_done AND is_homed) THEN
+    RETURN;
+END_IF
 IF offset_position <> 0 THEN
     // 先等 NC 读回新坐标，再开始绝对定位，避免拿旧坐标计算偏移行程。
-    IF NOT (ABS(actual_position) <= position_tolerance) THEN RETURN; END_IF
+    IF NOT (ABS(actual_position) <= position_tolerance) THEN
+        RETURN;
+    END_IF
 END_IF
+
+// 仅首次设零且有偏移时执行定位。无偏移或最终设零成功后才解除联锁。
 IF (state = SET_ZERO) AND (offset_position <> 0) THEN
     previous_position := actual_position;
     state := MOVE_OFFSET;
@@ -275,7 +350,8 @@ END_IF
 VAR_INPUT
     reason : UDINT;
 END_VAR]]></Declaration>
-      <Implementation><ST><![CDATA[error_id := reason;
+      <Implementation><ST><![CDATA[// 记录原因并进入中止阶段，由轴块处理停车。此处不清除未完成标志。
+error_id := reason;
 state := ABORTING;
 ]]></ST></Implementation>
     </Method>
