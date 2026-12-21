@@ -2,14 +2,14 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_AxisControl" Id="{9B2140E4-2674-461A-AEA8-E3B7301EB2D3}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_AxisControl
-// 单轴基础控制：使能、复位、手动点动、标准回原、停止及反馈。
+// 单轴控制。Data 的命令来自 A03，本块更新实际反馈和手动诊断，A06 再发布给上位机。
 // 四轴分别使用独立实例；运行许可、控制权和轨迹占用由调用处接入。
 VAR_INPUT
     xPermit : BOOL; // 普通运行及控制权许可；FALSE 请求停车，并禁止新使能和新手动动作。
     xGroupBusy : BOOL; // 组轨迹仍占用本轴，单轴运动与停车由组流程协调。
     xPositiveLimit : BOOL; // 正向硬限位，TRUE 表示触发。
     xNegativeLimit : BOOL; // 负向硬限位，TRUE 表示触发。
-    xHomeSensor : BOOL; // 实际原点开关，作为标准回原校准凸轮信号。
+    xHomeSensor : BOOL; // 原点开关输入，模式二寻原时用于判断是否到达原点。
     Config : ST_AxisConfig; // 本轴行程及动态参数，单位跟随 NC。
 END_VAR
 VAR_IN_OUT
@@ -24,17 +24,17 @@ VAR_OUTPUT
     is_sensor_home_interlocked : BOOL; // 中途设零后失败，仍禁止用中间零点启动自动。
 END_VAR
 VAR CONSTANT
-    STANDSTILL_VELOCITY : LREAL := 0.000001;
+    STANDSTILL_VELOCITY : LREAL := 0.000001; // 停稳判断的速度容差，单位为 NC 位置单位/秒。
 END_VAR
 VAR
     fbPower : MC_Power; // 轴软件使能实例；Status 才是实际使能反馈，Data.xStart 仅为请求。
     fbJog : MC_Jog; // 正反点动实例；速度单位为 NC 位置单位/秒。
-    fbHome : MC_Home; // NC 标准回零实例，使用配置的回零方式和原点凸轮信号。
+    fbHome : MC_Home; // 模式一用 MC_Direct 直接设定参考位置。
     fbStop : MC_Stop; // 单轴减速停止实例；Execute 释放后仍需等待 Busy 解锁。
     fbReset : MC_Reset; // NC 轴报警复位实例，不代替运动块或轨迹组的独立故障复位。
-    sensor_home : FB_SensorHome;
-    reference_home : MC_Home;
-    offset_move : MC_MoveAbsolute;
+    sensor_home : FB_SensorHome; // 模式二控制寻找原点、停稳、设零和偏移的顺序。
+    reference_home : MC_Home; // 模式二独立处理清除校准和设零。
+    offset_move : MC_MoveAbsolute; // 模式二按锁存的偏移位置执行定位。
     is_jog_forward : BOOL;
     is_jog_backward : BOOL;
     rtHome : R_TRIG; // 回零请求上升沿检测，输入保持 TRUE 不重复发起回零。
@@ -53,7 +53,7 @@ END_VAR]]></Declaration>
 // 1. 回原/复位取上升沿；输入保持 TRUE 不会每扫描重复发起。
 rtHome(CLK := Data.gohome);
 rtReset(CLK := Data.reset);
-// 校验 MAIN 传入的本轴配置，使用同一份只读配置引用。
+
 // 2. 分开校验位置和运动参数；未配置时可以基础使能，但不允许发起运动。
 xPositionValid := F_AxisPositionValid(Config);
 xConfigValid := F_AxisConfigValid(Config);
@@ -64,9 +64,13 @@ xConfigValid := F_AxisConfigValid(Config);
 xHoldPower := fbPower.Status AND (Axis.Status.Moving OR xGroupBusy
     OR (fbStop.Busy AND NOT fbStop.Done AND NOT fbStop.Error));
 // 正负方向受硬限位约束，位置范围有效时再检查位置边界。
-fbPower(Axis := Axis, Enable := (Data.xStart AND xPermit AND NOT Axis.Status.IoDataInvalid) OR xHoldPower,
+fbPower(Axis := Axis,
+    Enable := (Data.xStart AND xPermit AND NOT Axis.Status.IoDataInvalid) OR xHoldPower,
     Enable_Positive := NOT xPositiveLimit AND (NOT xPositionValid OR (Axis.NcToPlc.ActPos < Config.lrMaxPosition)),
-    Enable_Negative := NOT xNegativeLimit AND (NOT xPositionValid OR (Axis.NcToPlc.ActPos > Config.lrMinPosition)), Override := 100);
+    Enable_Negative := NOT xNegativeLimit AND (NOT xPositionValid OR (Axis.NcToPlc.ActPos > Config.lrMinPosition)),
+    Override := 100);
+
+// 先更新寻原状态，再判断本次能否解除单侧限位引起的停车请求。
 UpdateSensorHome();
 
 // 4. 停车请求：停止、撤使能、许可丢失、限位或运动中参数失效。
@@ -74,44 +78,57 @@ UpdateSensorHome();
 xStopRequest := Data.xStop OR NOT Data.xStart OR NOT xPermit OR sensor_home.is_aborting
     OR ((xPositiveLimit OR xNegativeLimit) AND NOT sensor_home.can_release_limit_stop)
     OR (NOT xConfigValid AND (Axis.Status.Moving OR fbJog.Busy OR fbHome.Busy));
+
 // 配置无效也必须能停车；0 按 MC_Stop 默认规则沿用最近运动命令的减速度。
 lrStopDeceleration := 0;
-IF xConfigValid THEN lrStopDeceleration := Config.lrStopDeceleration; END_IF
+IF xConfigValid THEN
+    lrStopDeceleration := Config.lrStopDeceleration;
+END_IF
+
 // 轨迹占用或外部给定仍开启时，由轨迹块负责停车。
 // MC_Stop 的 Execute 释放后，等 Busy 变为 FALSE 才允许新的手动运动。
-fbStop(Axis := Axis, Execute := xStopRequest AND fbPower.Status
-    AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled,
+fbStop(Axis := Axis,
+    Execute := xStopRequest AND fbPower.Status
+        AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled,
     Deceleration := lrStopDeceleration);
+
 // 先处理停车请求，偏移定位复用已确认的寻原低速和本轴动态参数。
 offset_move(Axis := Axis,
     Execute := sensor_home.is_move_offset AND NOT xStopRequest AND NOT fbStop.Busy,
     Position := sensor_home.offset_position, Velocity := sensor_home.jog_speed,
     Acceleration := Config.lrMaxAcceleration, Deceleration := Config.lrStopDeceleration);
 
-// 5. 新手动动作取本扫描的使能、停车和反馈状态。
+// 5. 先判断普通回原和点动共用的许可。复位块还没有调用，因此同时检查本次复位请求。
 xManual := xPermit AND xConfigValid AND fbPower.Status AND NOT xStopRequest
     AND NOT xGroupBusy AND NOT Axis.Status.ExtSetPointGenEnabled
     AND NOT fbStop.Busy AND NOT Axis.Status.Error AND NOT Axis.Status.IoDataInvalid
     AND NOT fbReset.Busy AND NOT Data.reset;
+
 // 6. 上位机主动复位；本块不自动反复复位故障轴。
 fbReset(Axis := Axis, Execute := rtReset.Q AND NOT xGroupBusy
     AND NOT Axis.Status.Moving AND NOT Data.xStop AND NOT is_sensor_home_active);
-// 7. 模式一保留现场的 MC_Direct，模式二使用独立的寻原和设零实例。
-// 原点输入接实际传感器；点动按钮释放且点动块不忙时才允许启动回原。
+
+// 7. 模式一直接设定参考位置，不执行寻找开关的运动。模式二由 UpdateSensorHome 处理。
+// 只有两个点动按钮都已松开且点动块不忙，才接受本次普通回原请求。
 fbHome(Axis := Axis, Execute := rtHome.Q AND xManual
     AND NOT sensor_home_settings.is_enabled AND NOT is_sensor_home_active
     AND NOT fbJog.Busy AND NOT Data.jogz AND NOT Data.jogf,
     HomingMode := MC_Direct, bCalibrationCam := xHomeSensor);
-// 正反同时按下不点动；释放按钮由 MC_Jog 按 NC 参数减速。
-// 联停或轨迹占用后，必须先释放点动按钮，防止旧命令自动恢复运动。
-IF NOT xManual OR fbHome.Busy OR is_sensor_home_active THEN xJogArmed := FALSE;
-ELSIF NOT Data.jogz AND NOT Data.jogf THEN xJogArmed := TRUE;
+
+// 8. 失去手动许可或正在回原时撤销点动资格。恢复后必须先松开两个按钮，防止旧请求重启。
+IF NOT xManual OR fbHome.Busy OR is_sensor_home_active THEN
+    xJogArmed := FALSE;
+ELSIF NOT Data.jogz AND NOT Data.jogf THEN
+    xJogArmed := TRUE;
 END_IF
+
 xJogSpeedValid := (Data.lrJogSpeed > 0) AND (Data.lrJogSpeed <= Config.lrMaxVelocity);
 lrJogVelocity := 0;
-IF xJogSpeedValid THEN lrJogVelocity := Data.lrJogSpeed; END_IF
-// 8. jogz 正向、jogf 负向，保持运行、释放减速；正反同时按下不运行。
-// CONTINOUS 是 Tc2_MC2 的实际枚举名称，采用这里传入的速度和动态参数。
+IF xJogSpeedValid THEN
+    lrJogVelocity := Data.lrJogSpeed;
+END_IF
+
+// 寻原期间由寻原块决定方向和速度，普通按钮不能接管。两条路径共用下方的 MC_Jog。
 IF is_sensor_home_active THEN
     // 锁释放前只允许退回请求撤销锁，实际 JOG 要等 MC_Stop.Busy 清掉。
     is_jog_forward := sensor_home.is_jog_forward AND NOT fbStop.Busy AND NOT xStopRequest;
@@ -126,13 +143,16 @@ ELSE
         is_jog_backward := Data.jogf AND NOT Data.jogz;
     END_IF
 END_IF
-fbJog(Axis := Axis, JogForward := is_jog_forward, JogBackwards := is_jog_backward,
+
+fbJog(Axis := Axis,
+    JogForward := is_jog_forward,
+    JogBackwards := is_jog_backward,
     Mode := MC_JOGMODE_CONTINOUS, // Tc2_MC2 的枚举名称使用 CONTINOUS 拼写。
     Velocity := lrJogVelocity,
     Acceleration := Config.lrMaxAcceleration, Deceleration := Config.lrStopDeceleration);
 
 // 9. 反馈来源为 NC 实际状态和 MC 输出，不用上位机请求位代替执行结果。
-// xEnabled=Power.Status，xHomed=NC.Homed；ErrorID 依 NC/Power/Stop/Home/Jog/Reset 顺序取首项。
+// 传感器回原过程中可能先设临时零点，联锁解除后才向上位机报告回原完成。
 Data.lrActualPosition := Axis.NcToPlc.ActPos;
 Data.lrSpeed := Axis.NcToPlc.ActVelo;
 Data.xMotorRun := Axis.Status.Moving;
@@ -141,24 +161,38 @@ Data.xHomed := Axis.Status.Homed AND NOT is_sensor_home_interlocked;
 Data.xPositiveLimit := xPositiveLimit OR Axis.Status.SoftLimitMaxExceeded;
 Data.xNegativeLimit := xNegativeLimit OR Axis.Status.SoftLimitMinExceeded;
 Data.xOriginSignal := xHomeSensor;
-// MC_Stop Execute 保持时 Busy 可持续为 TRUE；停车确认与块释放分开反馈。
+
+// MC_Stop.Done 可以先于 Busy 释放。轴已停稳时，停车块仍可能占用轴。
 Data.xStopped := NOT Axis.Status.Moving AND NOT Axis.Status.IoDataInvalid
     AND (ABS(Axis.NcToPlc.ActVelo) <= STANDSTILL_VELOCITY)
     AND NOT is_sensor_home_active AND NOT fbJog.Busy AND NOT fbHome.Busy
     AND NOT fbReset.Busy AND (NOT fbStop.Busy OR fbStop.Done);
 Data.xBusy := xGroupBusy OR is_sensor_home_active
     OR fbJog.Busy OR fbHome.Busy OR fbStop.Busy OR fbReset.Busy;
+
+// 同时出现多个故障时按以下顺序报告第一项，每次扫描先清除旧码。
 Data.udiErrorId := 0;
-IF Axis.Status.Error THEN Data.udiErrorId := Axis.Status.ErrorId;
-ELSIF fbPower.Error THEN Data.udiErrorId := fbPower.ErrorID;
-ELSIF fbStop.Error THEN Data.udiErrorId := fbStop.ErrorID;
-ELSIF fbHome.Error THEN Data.udiErrorId := fbHome.ErrorID;
-ELSIF fbJog.Error THEN Data.udiErrorId := fbJog.ErrorID;
-ELSIF fbReset.Error THEN Data.udiErrorId := fbReset.ErrorID;
-ELSIF reference_home.Error THEN Data.udiErrorId := reference_home.ErrorID;
-ELSIF offset_move.Error THEN Data.udiErrorId := offset_move.ErrorID;
-ELSIF sensor_home.error_id <> 0 THEN Data.udiErrorId := sensor_home.error_id;
+IF Axis.Status.Error THEN
+    Data.udiErrorId := Axis.Status.ErrorId;
+ELSIF fbPower.Error THEN
+    Data.udiErrorId := fbPower.ErrorID;
+ELSIF fbStop.Error THEN
+    Data.udiErrorId := fbStop.ErrorID;
+ELSIF fbHome.Error THEN
+    Data.udiErrorId := fbHome.ErrorID;
+ELSIF fbJog.Error THEN
+    Data.udiErrorId := fbJog.ErrorID;
+ELSIF fbReset.Error THEN
+    Data.udiErrorId := fbReset.ErrorID;
+ELSIF reference_home.Error THEN
+    Data.udiErrorId := reference_home.ErrorID;
+ELSIF offset_move.Error THEN
+    Data.udiErrorId := offset_move.ErrorID;
+ELSIF sensor_home.error_id <> 0 THEN
+    Data.udiErrorId := sensor_home.error_id;
 END_IF
+
+// 单独汇总错误标志，避免故障码暂时为 0 时漏报故障。
 Data.xError := Axis.Status.Error OR fbPower.Error OR fbStop.Error
     OR fbHome.Error OR fbJog.Error OR fbReset.Error OR reference_home.Error OR offset_move.Error
     OR (sensor_home.error_id <> 0);
@@ -182,23 +216,29 @@ UpdateManualDiagnostics();
         AND (ABS(Axis.NcToPlc.ActVelo) <= STANDSTILL_VELOCITY)
         AND NOT fbJog.Busy AND NOT reference_home.Busy AND NOT offset_move.Busy
         AND (NOT fbStop.Busy OR fbStop.Done),
-    is_stop_locked := fbStop.Busy, is_jogging := fbJog.Busy AND Axis.Status.Moving,
+    is_stop_locked := fbStop.Busy,
+    is_jogging := fbJog.Busy AND Axis.Status.Moving,
     is_homed := Axis.Status.Homed,
     is_reference_done := reference_home.Done,
     has_reference_error := reference_home.Error OR reference_home.CommandAborted,
     is_standard_home_done := fbHome.Done,
     is_offset_done := offset_move.Done,
     has_offset_error := offset_move.Error OR offset_move.CommandAborted,
-    is_positive_limit := xPositiveLimit, is_negative_limit := xNegativeLimit,
+    is_positive_limit := xPositiveLimit,
+    is_negative_limit := xNegativeLimit,
     is_home_sensor := xHomeSensor,
-    can_jog_forward := fbPower.Enable_Positive, can_jog_backward := fbPower.Enable_Negative,
+    can_jog_forward := fbPower.Enable_Positive,
+    can_jog_backward := fbPower.Enable_Negative,
     actual_position := Axis.NcToPlc.ActPos, max_velocity := Config.lrMaxVelocity,
     home_velocity := Config.lrHomeVelocity,
     min_position := Config.lrMinPosition, max_position := Config.lrMaxPosition,
     home_offset := Data.lrHomeOffset, position_tolerance := Config.lrStartTolerance);
+
+// 寻原结束后若参考点仍未确认，继续阻止轨迹启动。
 is_sensor_home_active := sensor_home.is_busy;
 is_sensor_home_interlocked := sensor_home.is_busy OR sensor_home.is_reference_incomplete;
-// 使用独立的校准实例，保留模式 1 自己的默认参考位置和执行状态。
+
+// SEL 在复位请求为 TRUE 时选 MC_ResetCalibration，否则选 MC_Direct 设零。
 reference_home(Axis := Axis,
     Execute := sensor_home.is_reset_reference OR sensor_home.is_set_reference,
     HomingMode := SEL(sensor_home.is_reset_reference, MC_Direct, MC_ResetCalibration),

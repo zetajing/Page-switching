@@ -21,22 +21,30 @@ VAR
     nReply : UINT; // 本次仲裁应答码：1 成功、2 锁定、4 离线、5 非持有者、6 优先级、7 无效请求。
 END_VAR]]></Declaration>
     <Implementation>
-      <ST><![CDATA[nOldOwner := nOwner;
+      <ST><![CDATA[// 1. 记住扫描开始时的持有站，后面用它判断是否发生交接。
+nOldOwner := nOwner;
 xResetCommands := FALSE;
+
+// 心跳至少变化过一次才算上线。连续 3 秒不变则离线，比较后再保存本次心跳。
 FOR i := 1 TO 3 DO
-    IF GVL_control.aStation[i].udiHeartbeat <> aLastHeartbeat[i] THEN axSeenHeartbeat[i] := TRUE; END_IF//3s判断是否离线
+    IF GVL_control.aStation[i].udiHeartbeat <> aLastHeartbeat[i] THEN
+        axSeenHeartbeat[i] := TRUE;
+    END_IF
     aTimeout[i](IN := GVL_control.aStation[i].udiHeartbeat = aLastHeartbeat[i], PT := T#3S);
     aLastHeartbeat[i] := GVL_control.aStation[i].udiHeartbeat;
     GVL_control.aStation[i].xOnline := axSeenHeartbeat[i] AND NOT aTimeout[i].Q;
 END_FOR
-// 纯软件申请：三站均可申请，由在线状态、运行锁和站号优先级决定结果。
 
-// 一份联锁：有运动占用，或 I/O 故障且轴仍使能时，禁止交接。
-// I/O 故障本身不锁控制权；基础轴块仍独立禁止故障下的新使能和运动。
+// 2. 运动占用时锁住交接。反馈无效时，还要看是否有轴处于使能状态。
 xLocked := xMotionBusy OR (xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
     OR GVL_axis.Axis2.xEnabled OR GVL_axis.Axis3.xEnabled OR GVL_axis.Axis4.xEnabled));
+
+// 3. 失联后记住原持有站，直到交接锁解除。心跳恢复也不能恢复旧授权。
 IF nOwner <> 0 THEN
-    IF NOT GVL_control.aStation[nOwner].xOnline THEN xOwnerLost := TRUE; END_IF
+    IF NOT GVL_control.aStation[nOwner].xOnline THEN
+        xOwnerLost := TRUE;
+    END_IF
+
     // 已接收但尚未进入 NC 运动的命令也锁住交接，覆盖“申请与启动同一扫描”的窗口。
     // 失联后忽略旧邮箱中的保持命令，让实际停车完成后可以退出，不会永远卡住 Owner。
     IF NOT xOwnerLost THEN
@@ -49,7 +57,8 @@ IF nOwner <> 0 THEN
         xLocked := xLocked OR GVL_control.aStation[nOwner].xWaveSession
             OR ((GVL_motion.nCommandStation = nOwner) AND GVL_motion.xStart);
     END_IF
-    // 失联先撤命令；退出条件满足后清旧 Owner。恢复心跳不会恢复旧授权。
+
+    // 允许退出后清除站号，同一扫描就能处理新申请。
     IF NOT xLocked AND xOwnerLost THEN
         nOwner := 0;
         xOwnerLost := FALSE;
@@ -57,18 +66,25 @@ IF nOwner <> 0 THEN
     END_IF
 END_IF
 
-// 同一扫描先处理释放，再按 1/2/3 的优先级处理申请；被拒绝的请求立即应答，不排队自动接管。
+// 同一扫描先处理释放，再处理申请。
+// 4. 释放请求的动作码为 2。序号为 0 表示没有请求，等于应答序号表示已处理。
 FOR i := 1 TO 3 DO
     IF (GVL_control.aStation[i].udiRequestSequence <> 0)
         AND (GVL_control.aStation[i].udiRequestSequence <> GVL_control.aStation[i].udiAckSequence)
         AND (GVL_control.aStation[i].nAction = 2) THEN
         nReply := F_ControlDecision(nOwner := nOwner, nStation := INT_TO_UINT(i), nAction := 2,
             xLocked := xLocked, xOnline := GVL_control.aStation[i].xOnline);
-        IF nReply = 1 THEN nOwner := 0; xResetCommands := TRUE; END_IF
+        IF nReply = 1 THEN
+            nOwner := 0;
+            xResetCommands := TRUE;
+        END_IF
         GVL_control.aStation[i].nResult := nReply;
         GVL_control.aStation[i].udiAckSequence := GVL_control.aStation[i].udiRequestSequence;
     END_IF
 END_FOR
+
+// 5. 按站号从小到大处理剩余请求。只有申请（动作 1）成功才更新持有站。
+// 拒绝时也写回应答序号，避免设备空闲后自动执行旧申请。
 FOR i := 1 TO 3 DO
     IF (GVL_control.aStation[i].udiRequestSequence <> 0)
         AND (GVL_control.aStation[i].udiRequestSequence <> GVL_control.aStation[i].udiAckSequence) THEN
@@ -82,6 +98,8 @@ FOR i := 1 TO 3 DO
         GVL_control.aStation[i].udiAckSequence := GVL_control.aStation[i].udiRequestSequence;
     END_IF
 END_FOR
+
+// 6. 同一扫描内先释放再由原站申请时，站号没变，仍需清除旧命令。
 GVL_control.xOwnerChanged := (nOwner <> nOldOwner) OR xResetCommands;
 IF GVL_control.xOwnerChanged THEN
     // 清所有站点的旧运动命令，新持有者必须重新下发，不能继承旧按钮或排队动作。
@@ -97,12 +115,18 @@ IF GVL_control.xOwnerChanged THEN
     GVL_motion.xReset := FALSE;
     GVL_motion.xStop := FALSE;
 END_IF
-IF nOwner = 0 THEN xOwnerLost := FALSE; END_IF
+
+// 7. 发布本次仲裁结果。失联停车期间 nOwner 可能仍有站号，发命令要看 xCanCommand。
+IF nOwner = 0 THEN
+    xOwnerLost := FALSE;
+END_IF
+
 GVL_control.xCanCommand := FALSE;
 FOR i := 1 TO 3 DO
     GVL_control.aStation[i].xGranted := (nOwner = i) AND NOT xOwnerLost AND GVL_control.aStation[i].xOnline;
     GVL_control.xCanCommand := GVL_control.xCanCommand OR GVL_control.aStation[i].xGranted;
 END_FOR
+
 GVL_control.nOwner := nOwner;
 GVL_control.xLocked := xLocked;
 GVL_control.xCanRelease := (nOwner <> 0) AND NOT xLocked AND NOT xOwnerLost;

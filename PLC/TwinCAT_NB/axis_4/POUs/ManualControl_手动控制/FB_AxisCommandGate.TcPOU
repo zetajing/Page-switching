@@ -2,7 +2,7 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_AxisCommandGate" Id="{74EBD80F-42FB-4987-91E5-23C1EF9A499B}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_AxisCommandGate
-// 每扫描在基础轴块之前调用；只从已授权站点邮箱复制命令，反馈字段不受影响。
+// MAIN 的 A03 已复制授权站的四轴命令。本实例只处理其中一根轴。
 VAR_INPUT
     Command : ST_AxisCommand; // 当前持有站对应轴的手动命令副本；不包含轴实际反馈。
     xPermit : BOOL; // 本扫描手动命令转交许可；无授权或正在交接时为 FALSE。
@@ -11,19 +11,27 @@ END_VAR
 VAR_IN_OUT
     Data : ST_AxisAds; // 对应轴内部命令区；本块只改命令字段，保留反馈字段。
 END_VAR]]></Declaration>
-    <Implementation><ST><![CDATA[Data.xStart := xPermit AND Command.xStart;
+    <Implementation><ST><![CDATA[// 1. 使能和普通停止需要转交许可。失联停车 xStop 始终有效。
+Data.xStart := xPermit AND Command.xStart;
 Data.xStop := xStop OR (xPermit AND Command.xStop);
+
+// 2. jogz 为正向，jogf 为负向。两者同时按下时轴块禁止普通点动，若无更高优先级的阻止原因则报告 13。
 Data.jogz := xPermit AND Command.jogz;
 Data.jogf := xPermit AND Command.jogf;
+
+// 3. 两种回原共用一个请求位。每次先清零偏移，仅单独请求带偏移回原时才传入偏移量。
 Data.gohome := xPermit AND (Command.gohome OR Command.xHomeWithOffset);
-// 普通回原优先，避免旧请求带入残留的偏移。
 Data.lrHomeOffset := 0;
 IF xPermit AND Command.xHomeWithOffset AND NOT Command.gohome THEN
     Data.lrHomeOffset := Command.lrHomeOffset;
 END_IF
+
+// 4. 无许可时清除复位请求和速度，避免沿用上一扫描的值。
 Data.reset := xPermit AND Command.reset;
 Data.lrJogSpeed := 0;
-IF xPermit THEN Data.lrJogSpeed := Command.lrJogSpeed; END_IF
+IF xPermit THEN
+    Data.lrJogSpeed := Command.lrJogSpeed;
+END_IF
 ]]></ST></Implementation>
   </POU>
 </TcPlcObject>
