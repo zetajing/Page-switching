@@ -415,18 +415,6 @@ public sealed class WaveDataWorkspace : IDisposable
     public Task<int> SynchronizeSessionsAsync(CancellationToken cancellationToken = default) =>
         DatabaseSyncService.Shared.SynchronizeAsync(cancellationToken);
 
-    internal void MarkDatabaseSync(WaveCaptureManifest manifest, string? error, string destination)
-    {
-        lock (_gate)
-        {
-            manifest.SyncStatus = error is null ? "已同步" : "待同步";
-            manifest.SyncError = error;
-            manifest.DatabaseDetailVersion = error is null ? 1 : 0;
-            manifest.DatabaseTarget = destination;
-            SaveManifest(manifest);
-        }
-    }
-
     public void Dispose() => EndSession();
 
     private void SaveProfiles(IEnumerable<WaveCalibrationProfile> profiles)

@@ -21,19 +21,17 @@ internal static class DatabaseStore
     internal const int POINT_BLOCKS = 2;
     internal const int WAVE_RUNS = 3;
     internal const int AXIS_FEEDBACK = 4;
-    internal const int SENSOR_SESSIONS = 5;
-    internal const int SENSOR_SAMPLES = 6;
-    internal const int MONITOR_REPORTS = 7;
+    internal const int MONITOR_REPORTS = 5;
 
     internal static readonly string[] Names =
     {
-        "操作日志", "造波文件", "目标点位", "造波运行", "轴实际反馈", "传感器任务", "传感器数据", "超限报告"
+        "操作日志", "造波文件", "目标点位", "造波运行", "轴实际反馈", "超限报告"
     };
 
     private static readonly string[] Tables =
     {
         "WaveOperationHistory", "WaveFileHistory", "WavePointBlocks", "WaveRunHistory",
-        "WaveAxisHistory", "WaveSensorSessionHistory", "WaveSensorHistory", "WaveMonitorReports"
+        "WaveAxisHistory", "WaveMonitorReports"
     };
 
     internal static bool Enabled
@@ -199,25 +197,6 @@ internal static class DatabaseStore
             string outcome = (string)row[9];
             var quality = outcome == "有效完整样本" ? QualityStatus.Good : QualityStatus.Bad;
             yield return JsonRecord(id.ToString("N"), "axis/" + row[1], (DateTimeOffset)row[2], values, quality);
-        }
-    }
-
-    internal static IEnumerable<InduLinkDataRecord> SensorRecords(WaveCaptureManifest manifest)
-    {
-        foreach (object[] row in DatabaseRows.SensorSamples(manifest))
-        {
-            var sample = new
-            {
-                manifest.SessionId,
-                SampleIndex = row[1],
-                Timestamp = row[2],
-                Channel = row[3],
-                RawCount = row[4] is DBNull ? null : row[4],
-                CalibratedValue = row[5] is DBNull ? null : row[5],
-                CalibrationVersion = row[6]
-            };
-            yield return JsonRecord(manifest.SessionId.ToString("N"), "sensor/" + sample.SampleIndex,
-                (DateTimeOffset)sample.Timestamp, sample, protocol: ProtocolKind.TcpSocket);
         }
     }
 

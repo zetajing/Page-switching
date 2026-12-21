@@ -75,8 +75,9 @@ public sealed class WaveCaptureManifest
     public long SampleCount { get; set; }
     public string CalibrationVersion { get; set; } = "";
     public string CsvPath { get; set; } = "";
-    // 数据库同步状态只描述本地归档结果，不表示设备连接状态。
-    public string SyncStatus { get; set; } = "待同步";
+    // 传感器数据只保存在本地文件，不再同步到数据库。字段保留用于读取旧会话 JSON。
+    public string SyncStatus { get; set; } = "仅本地保存";
+    // 以下字段保留旧版本 JSON 兼容性，新会话不再更新这些数据库同步字段。
     public string? SyncError { get; set; }
     public bool IsLegacyImport { get; set; }
 }

@@ -161,7 +161,7 @@ public partial class Config : UserControl
             await DatabaseStore.InitializeAsync(normalized_connection, timeout.Token);
             if (!IsDisposed)
             {
-                _databaseStateLabel.Text = "连接成功，8张数据表已就绪；请保存配置后启用同步。";
+                _databaseStateLabel.Text = "连接成功，6张数据表已就绪；请保存配置后启用同步。";
             }
             OperationJournal.Record("数据库", "连接测试及数据表初始化成功");
         }
