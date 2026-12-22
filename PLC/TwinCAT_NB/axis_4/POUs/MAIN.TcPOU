@@ -90,9 +90,10 @@ fbAuthority(xMotionBusy := xControlBusy, xFeedbackInvalid := GVL_control.xFeedba
       <Implementation>
         <ST><![CDATA[// 取出授权站手动命令；通过命令门写入 GVL_axis 命令字段。
 // 无授权时 nOwner 可能为 0，只有获得许可后才用站号访问 1～3 号站的命令区。
-aCommands := aEmptyCommands;
 IF GVL_control.xCanCommand THEN
     aCommands := GVL_control.aStation[GVL_control.nOwner].aAxis;
+ELSE
+    aCommands := aEmptyCommands;
 END_IF
 
 // 交接扫描清除命令；新持有者必须在获授权应答后重新发动作，不能继承旧命令。

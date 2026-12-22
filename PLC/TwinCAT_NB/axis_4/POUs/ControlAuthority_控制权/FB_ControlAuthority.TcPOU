@@ -36,14 +36,15 @@ FOR i := 1 TO 3 DO
 END_FOR
 
 // 2. 运动占用时锁住交接。反馈无效时，还要看是否有轴处于使能状态。
-xLocked := xMotionBusy OR (xFeedbackInvalid AND (GVL_axis.Axis1.xEnabled
-    OR GVL_axis.Axis2.xEnabled OR GVL_axis.Axis3.xEnabled OR GVL_axis.Axis4.xEnabled));
+xLocked := xMotionBusy;
+IF xFeedbackInvalid THEN
+    xLocked := xLocked OR GVL_axis.Axis1.xEnabled OR GVL_axis.Axis2.xEnabled
+        OR GVL_axis.Axis3.xEnabled OR GVL_axis.Axis4.xEnabled;
+END_IF
 
 // 3. 失联后记住原持有站，直到交接锁解除。心跳恢复也不能恢复旧授权。
 IF nOwner <> 0 THEN
-    IF NOT GVL_control.aStation[nOwner].xOnline THEN
-        xOwnerLost := TRUE;
-    END_IF
+    xOwnerLost := xOwnerLost OR NOT GVL_control.aStation[nOwner].xOnline;
 
     // 已接收但尚未进入 NC 运动的命令也锁住交接，覆盖“申请与启动同一扫描”的窗口。
     // 失联后忽略旧邮箱中的保持命令，让实际停车完成后可以退出，不会永远卡住 Owner。

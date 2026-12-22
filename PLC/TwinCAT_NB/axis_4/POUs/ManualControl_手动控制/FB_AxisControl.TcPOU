@@ -123,9 +123,10 @@ ELSIF NOT Data.jogz AND NOT Data.jogf THEN
 END_IF
 
 xJogSpeedValid := (Data.lrJogSpeed > 0) AND (Data.lrJogSpeed <= Config.lrMaxVelocity);
-lrJogVelocity := 0;
 IF xJogSpeedValid THEN
     lrJogVelocity := Data.lrJogSpeed;
+ELSE
+    lrJogVelocity := 0;
 END_IF
 
 // 寻原期间由寻原块决定方向和速度，普通按钮不能接管。两条路径共用下方的 MC_Jog。
@@ -134,14 +135,14 @@ IF is_sensor_home_active THEN
     is_jog_forward := sensor_home.is_jog_forward AND NOT fbStop.Busy AND NOT xStopRequest;
     is_jog_backward := sensor_home.is_jog_backward AND NOT fbStop.Busy AND NOT xStopRequest;
     lrJogVelocity := sensor_home.jog_speed;
+ELSIF xManual AND xJogArmed AND xJogSpeedValid AND NOT fbHome.Busy AND NOT Data.gohome THEN
+    // 普通点动只接受单一方向，两个按钮同时按下时两个方向都不输出。
+    is_jog_forward := Data.jogz AND NOT Data.jogf;
+    is_jog_backward := Data.jogf AND NOT Data.jogz;
 ELSE
-    // 普通点动的两个方向共用许可，双向同时按下时均为 FALSE。
+    // 条件不满足时撤销上一扫描的方向请求。
     is_jog_forward := FALSE;
     is_jog_backward := FALSE;
-    IF xManual AND xJogArmed AND xJogSpeedValid AND NOT fbHome.Busy AND NOT Data.gohome THEN
-        is_jog_forward := Data.jogz AND NOT Data.jogf;
-        is_jog_backward := Data.jogf AND NOT Data.jogz;
-    END_IF
 END_IF
 
 fbJog(Axis := Axis,

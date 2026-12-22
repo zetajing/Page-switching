@@ -19,18 +19,20 @@ Data.xStop := xStop OR (xPermit AND Command.xStop);
 Data.jogz := xPermit AND Command.jogz;
 Data.jogf := xPermit AND Command.jogf;
 
-// 3. 两种回原共用一个请求位。每次先清零偏移，仅单独请求带偏移回原时才传入偏移量。
+// 3. 两种回原共用一个请求位。普通回原优先，两种请求同时到达时偏移量为零。
 Data.gohome := xPermit AND (Command.gohome OR Command.xHomeWithOffset);
-Data.lrHomeOffset := 0;
 IF xPermit AND Command.xHomeWithOffset AND NOT Command.gohome THEN
     Data.lrHomeOffset := Command.lrHomeOffset;
+ELSE
+    Data.lrHomeOffset := 0;
 END_IF
 
 // 4. 无许可时清除复位请求和速度，避免沿用上一扫描的值。
 Data.reset := xPermit AND Command.reset;
-Data.lrJogSpeed := 0;
 IF xPermit THEN
     Data.lrJogSpeed := Command.lrJogSpeed;
+ELSE
+    Data.lrJogSpeed := 0;
 END_IF
 ]]></ST></Implementation>
   </POU>
