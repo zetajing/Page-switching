@@ -7,7 +7,8 @@ VAR_GLOBAL
     // 机器监控和手动页共用基础帧。读到数据后，还要检查版本、长度和心跳。
     stMonitor : ST_MachineMonitor; // 版本 4，164 字节。包含控制权、四轴反馈和轨迹进度。
 
-    // 当前故障先看轨迹组，再按轴号 1～4 选择。完整码和来源轴配对使用。
+    // 排查当前故障时，配对读取下面两项。轨迹组优先，其次取 1～4 号轴中首个报错的轴。
+    // stMonitor.nFaultAxis 只转发轨迹组的轴号，单轴报错时它可能仍为 0。
     udiDetailedFaultCode : UDINT; // 32 位完整码。基础帧的 uiWaveFaultCode 最大显示 65535。
     nFaultAxis : UINT; // 1～4 表示来源轴。0 可能是组故障或无故障，需同时查看故障码。
 
@@ -19,7 +20,7 @@ VAR_GLOBAL
     xDataReady : BOOL; // 整表拼接完成，启动前仍需校验点位并完成首点定位。
     xTrajectoryBusy : BOOL; // 轨迹占用轴，包含校验、定位、执行和退出阶段。
 
-    // 手动页单独读取扩展帧。心跳与基础帧一致时才合并本轮诊断。
+    // PLC 写完四轴诊断后复制基础帧心跳。手动页核对两帧心跳后再合并诊断。
     stManualDiagnostics : ST_ManualDiagnostics; // 版本 1，24 字节。每轴提供运动位、反馈有效位和点动阻止原因。
 END_VAR]]></Declaration>
   </GVL>

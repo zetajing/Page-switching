@@ -2,13 +2,12 @@
 <TcPlcObject Version="1.1.0.1">
   <GVL Name="GVL_axis" Id="{26300288-3096-43e2-833c-dddff8221f5e}">
     <Declaration><![CDATA[VAR_GLOBAL
-    // 同一个 ST_AxisAds 同时保存命令和反馈。以 1 号轴为例，按 MAIN 的调用顺序追踪：
-    // A03 从授权站的 aAxis[1] 转交命令。Axis1.xStart 表示请求使能。
-    // A05 由 fbAxis1 执行控制。Axis1.xEnabled 来自 MC_Power.Status，表示实际使能反馈。
-    // A06 把四轴结果发布到 GVL_HMI.stMonitor 和 GVL_HMI.stManualDiagnostics。
-    //
-    // 上位机只向本站 GVL_control.aStation[站号].aAxis[轴号] 写手动命令。
-    // 手动页还会按轴读取这里的 xStopped，确认停车结果。
+    // 上位机把手动命令写到 GVL_control.aStation[站号].aAxis[轴号]，由 PLC 转交到这里。
+    // 以 1 号轴为例，按 MAIN 的执行顺序区分请求与反馈。
+    // A03 命令转交后，Axis1.xStart 表示请求使能。
+    // A05 执行 fbAxis1 后，Axis1.xEnabled 表示 MC_Power.Status 返回的实际使能状态。
+    // A06 将反馈发布到 GVL_HMI.stMonitor 和 GVL_HMI.stManualDiagnostics。
+    // 手动页确认单轴停车时直接读这里的 xStopped。轴已停稳时，停车块仍可能占用轴。
     Axis1 : ST_AxisAds; // fbAxis1 对应 GVL_sy.axis[1]。
     Axis2 : ST_AxisAds; // fbAxis2 对应 GVL_sy.axis[2]。
     Axis3 : ST_AxisAds; // fbAxis3 对应 GVL_sy.axis[3]。

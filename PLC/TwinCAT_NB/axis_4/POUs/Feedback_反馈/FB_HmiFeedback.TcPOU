@@ -34,9 +34,7 @@ ELSE
     GVL_HMI.stMonitor.nControlMode := 1; // 手动。
 END_IF
 
-// 3. 每次扫描先清除上次结果。轨迹组故障优先，否则按轴号 1～4 取首个故障。
-udiFault := 0;
-nFaultAxis := 0;
+// 3. 每次只选一个故障，故障码和轴号必须来自同一分支。先看轨迹组，再按轴号 1～4 查找。
 IF GVL_motion.xError THEN
     udiFault := GVL_motion.udiErrorId;
     nFaultAxis := GVL_motion.nFaultAxis;
@@ -52,6 +50,10 @@ ELSIF GVL_axis.Axis3.xError THEN
 ELSIF GVL_axis.Axis4.xError THEN
     udiFault := GVL_axis.Axis4.udiErrorId;
     nFaultAxis := 4;
+ELSE
+    // 本扫描没有故障，清除上一扫描的故障码和轴号。
+    udiFault := 0;
+    nFaultAxis := 0;
 END_IF
 
 // 有错误标志但源块尚无错误码时，用 1010 表示轴/控制错误，避免“故障且码为零”。
@@ -171,8 +173,8 @@ GVL_HMI.stMonitor.xMotionPermit := GVL_motion.xMotionPermit;
 GVL_HMI.stMonitor.xConfigValid := TRUE;
 
 GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesStopped
-    AND NOT GVL_axis.Axis1.xBusy AND NOT GVL_axis.Axis2.xBusy
-    AND NOT GVL_axis.Axis3.xBusy AND NOT GVL_axis.Axis4.xBusy;
+    AND NOT (GVL_axis.Axis1.xBusy OR GVL_axis.Axis2.xBusy
+        OR GVL_axis.Axis3.xBusy OR GVL_axis.Axis4.xBusy);
 GVL_HMI.stMonitor.xAxisFault := GVL_axis.Axis1.xError OR GVL_axis.Axis2.xError
     OR GVL_axis.Axis3.xError OR GVL_axis.Axis4.xError;
 
@@ -181,18 +183,14 @@ FOR i := 1 TO 4 DO
     Config := GVL_motion.aConfig[i];
     GVL_HMI.stMonitor.xConfigValid := GVL_HMI.stMonitor.xConfigValid
         AND F_AxisConfigValid(Config)
-        AND (Config.lrInitVelocity > 0)
-        AND (Config.lrInitVelocity <= Config.lrMaxVelocity)
-        AND (Config.lrStartTolerance >= 0)
-        AND (Config.lrStartTolerance < 1.0E12);
+        AND (Config.lrInitVelocity > 0) AND (Config.lrInitVelocity <= Config.lrMaxVelocity)
+        AND (Config.lrStartTolerance >= 0) AND (Config.lrStartTolerance < 1.0E12);
 
     // 已停稳且未使能的轴也可空闲，但寻原、停车、外部给定或无效反馈会阻止就绪。
     GVL_HMI.stMonitor.xAxesIdle := GVL_HMI.stMonitor.xAxesIdle
         AND (GVL_sy.axis[i].Status.StandStill OR GVL_sy.axis[i].Status.Disabled)
-        AND NOT GVL_sy.axis[i].Status.Homing
-        AND NOT GVL_sy.axis[i].Status.Stopping
-        AND NOT GVL_sy.axis[i].Status.ExtSetPointGenEnabled
-        AND NOT GVL_sy.axis[i].Status.IoDataInvalid;
+        AND NOT (GVL_sy.axis[i].Status.Homing OR GVL_sy.axis[i].Status.Stopping)
+        AND NOT (GVL_sy.axis[i].Status.ExtSetPointGenEnabled OR GVL_sy.axis[i].Status.IoDataInvalid);
 
     GVL_HMI.stMonitor.xAxisFault := GVL_HMI.stMonitor.xAxisFault
         OR GVL_sy.axis[i].Status.Error OR GVL_sy.axis[i].Status.IoDataInvalid;
