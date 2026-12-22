@@ -3,32 +3,35 @@
   <DUT Name="ST_AxisAds" Id="{f7cc73c3-765b-4489-9402-266d1df3b381}">
     <Declaration><![CDATA[TYPE ST_AxisAds :
 STRUCT
-    // PLC → 上位机：反馈量
-    lrActualPosition : LREAL; // PLC 写、上位机只读：NC 实际位置，单位跟随 NC 位置单位，现场尚未确认。
-    lrSpeed          : LREAL; // PLC 写、上位机只读：NC 实际速度，单位为 NC 位置单位/秒，正负号表示方向。
-    xMotorRun        : BOOL; // PLC 写、上位机只读：NC Moving 实际运动位，不是使能成功或运动请求。
-    xHomed           : BOOL; // PLC 写、上位机只读：NC Homed 回原有效反馈，不以 gohome 请求代替。
-    xError           : BOOL; // PLC 写、上位机只读：NC 或 Power/Stop/Home/Jog/Reset 任一错误，错误码见 udiErrorId。
-    xPositiveLimit   : BOOL; // PLC 写、上位机只读：正向硬限位或 NC 正向软限位超限，TRUE 表示触发。
-    xNegativeLimit   : BOOL; // PLC 写、上位机只读：负向硬限位或 NC 负向软限位超限，TRUE 表示触发。
-    xOriginSignal    : BOOL; // PLC 写、上位机只读：实际原点传感器信号，不等于已完成回原。
+    // 每根轴一份，见 GVL_axis.Axis1～Axis4。下面按原 ADS 布局排列，命令区前后都是反馈。
+    // 1. FB_AxisControl 写入实际反馈，上位机只读。先看下方 xFeedbackValid，再判断运动状态。
+    lrActualPosition : LREAL; // NC 实际位置，单位跟随 NC 配置，现场单位尚未确认。
+    lrSpeed          : LREAL; // NC 实际速度，单位为 NC 位置单位/秒，正负号表示方向。
+    xMotorRun        : BOOL; // NC 的 Moving 位。轴已使能时也可能静止。
+    xHomed           : BOOL; // NC 已回原，且传感器寻原联锁已解除。
+    xError           : BOOL; // NC、运动功能块或传感器寻原报错，具体代码见 udiErrorId。
+    xPositiveLimit   : BOOL; // 正向硬限位触发或 NC 正向软限位超限。
+    xNegativeLimit   : BOOL; // 负向硬限位触发或 NC 负向软限位超限。
+    xOriginSignal    : BOOL; // 原点开关当前信号。回原是否完成看 xHomed。
 
-    // PLC 命令门转交授权站的命令；上位机应写 aStation[本站].aAxis，不直写以下字段。
-    xStart     : BOOL; // PLC 命令门转交：保持型使能请求，TRUE 请求使能、FALSE 先停车再撤使能；实际结果看 xEnabled。
-    xStop      : BOOL; // PLC 命令门转交：保持型停止请求，TRUE 请求停车并维持停止条件，FALSE 撤请求；完成看 xStopped。
-    jogz       : BOOL; // PLC 命令门转交：正向点动保持请求，按下 TRUE、释放 FALSE 后减速；与 jogf 同时 TRUE 不点动。
-    jogf       : BOOL; // PLC 命令门转交：负向点动保持请求，按下 TRUE、释放 FALSE 后减速；与 jogz 同时 TRUE 不点动。
-    gohome     : BOOL; // PLC 命令门转交：回原上升沿请求，须回 FALSE 后才能再次触发；完成看 xHomed。
-    reset      : BOOL; // PLC 命令门转交：轴故障复位上升沿请求，须回 FALSE 后再次触发；故障是否消除看 xError。
-    lrJogSpeed : LREAL; // PLC 命令门转交：点动速度幅值，单位为 NC 位置单位/秒，须大于 0 且不超过配置上限。
-    lrHomeOffset : LREAL; // 回原开始时锁存，执行期间不跟随邮箱。
-    // 新字段放在末尾；上位机应按 ADS 符号访问，整结构读写须同步更新布局。
-    xEnabled : BOOL; // MC_Power.Status，使能反馈；xStart 为保持型使能请求。 PLC 每扫描写，上位机只读。
-    xBusy : BOOL; // PLC 写、上位机只读：轨迹占用或 Jog/Home/Stop/Reset 忙，含停止锁保持，不等于轴正在运动。
-    xStopped : BOOL; // 实际停稳且回原/点动退出，允许 MC_Stop.Done 保持。 PLC 写、上位机只读；不是停止请求，也不要求停止锁已经释放。
-    udiErrorId : UDINT; // PLC 写、上位机只读：按 NC/Power/Stop/Home/Jog/Reset 顺序取首个错误码，0 表示未发布错误码。
-    xFeedbackValid : BOOL; // NC 输入有效时，才可使用本轴的运动反馈。
-    nJogBlockReason : UINT; // 手动页显示的首个点动阻止原因。0 仅表示没有提示。
+    // 2. FB_AxisCommandGate 转交命令，FB_AxisControl 执行。上位机写本站 aAxis，不直接写这里。
+    xStart     : BOOL; // 保持 TRUE 请求使能，撤销时先停车再撤使能。实际结果看 xEnabled。
+    xStop      : BOOL; // 普通停止或持有站失联均可请求停车。停稳结果看 xStopped。
+    jogz       : BOOL; // 正向点动保持位。正负方向同时请求时禁止普通点动。
+    jogf       : BOOL; // 负向点动保持位。失去手动许可后，恢复时先松开两个按钮。
+    gohome     : BOOL; // 普通回原与带偏移回原共用此位，轴块只在 FALSE 变为 TRUE 时接收触发。
+    reset      : BOOL; // 从 FALSE 变为 TRUE 时请求轴故障复位，结果看 xError。
+    lrJogSpeed : LREAL; // 点动速度幅值，单位为 NC 位置单位/秒，须大于 0 且不超过本轴最大速度。
+    lrHomeOffset : LREAL; // 仅单独请求带偏移回原时转交。传感器寻原启动时锁存，普通回原取零。
+
+    // 3. 以下仍由轴块写入，上位机只读。停车时可能同时出现 xStopped 和 xBusy。
+    xEnabled : BOOL; // MC_Power.Status 返回的实际使能状态。
+    xBusy : BOOL; // 轨迹组、寻原或运动功能块仍占用轴，包括停车锁尚未释放的情况。
+    xStopped : BOOL; // 反馈有效、轴已停稳且相关动作已退出。MC_Stop 已 Done 时允许仍为 Busy。
+    // 多个错误同时出现时，依次检查 NC、使能、停车、回原、点动、复位、参考点校准、偏移定位、传感器寻原。
+    udiErrorId : UDINT; // 首个故障源的错误码。码为 0 时仍要检查 xError。
+    xFeedbackValid : BOOL; // NC 输入有效。FALSE 时不能仅凭 xMotorRun 为 FALSE 判断已停稳。
+    nJogBlockReason : UINT; // 手动页显示的首个点动阻止原因。0 表示无提示，实际运动看有效反馈。
 END_STRUCT
 END_TYPE
 ]]></Declaration>

@@ -4,15 +4,20 @@
     <Declaration><![CDATA[{attribute 'pack_mode' := '1'}
 TYPE ST_AxisMonitor :
 STRUCT
-    // 仅反馈，固定 22 字节；顺序与 C# PlcAxisMonitor 完全一致。
-    lrActualPosition : LREAL; // PLC 从基础轴转发、上位机只读：NC 实际位置，单位跟随 NC，现场单位尚未确认。
-    lrSpeed : LREAL; // PLC 从基础轴转发、上位机只读：NC 实际速度，单位为 NC 位置单位/秒，含方向正负号。
-    xHomed : BOOL; // PLC 从基础轴转发、上位机只读：NC 已回原反馈，不是回原请求。
-    xError : BOOL; // PLC 从基础轴转发、上位机只读：本轴 NC 或基础 MC 功能块错误。
-    xPositiveLimit : BOOL; // PLC 从基础轴转发、上位机只读：正向硬限位或 NC 正向软限位超限。
-    xNegativeLimit : BOOL; // PLC 从基础轴转发、上位机只读：负向硬限位或 NC 负向软限位超限。
-    xOriginSignal : BOOL; // PLC 从基础轴转发、上位机只读：原点传感器信号，不代表回原已经完成。
-    xEnabled : BOOL; // MC_Power.Status，使能反馈，不以运动位代替。 PLC 从基础轴转发，上位机只读。
+    // FB_HmiFeedback 将单轴反馈写入 GVL_HMI.stMonitor.Axis1～Axis4，上位机只读。
+    // 每轴 22 字节，按 1 字节对齐。字段顺序与 C# PlcAxisMonitor 一致。
+
+    // 前 16 字节为两个实际测量值。
+    lrActualPosition : LREAL; // NC 实际位置，单位跟随 NC 配置，现场单位尚未确认。
+    lrSpeed : LREAL; // NC 实际速度，单位为 NC 位置单位/秒，正负号表示方向。
+
+    // 后 6 字节为状态位，每项 1 字节。
+    xHomed : BOOL; // 已回原且寻原联锁已解除。与普通回原请求 gohome 区分。
+    xError : BOOL; // 本轴故障标志，具体错误码见对应轴的 udiErrorId。
+    xPositiveLimit : BOOL; // 正向硬限位触发或 NC 正向软限位超限。
+    xNegativeLimit : BOOL; // 负向硬限位触发或 NC 负向软限位超限。
+    xOriginSignal : BOOL; // 原点开关当前信号。开关触发时，回原流程可能尚未完成。
+    xEnabled : BOOL; // MC_Power.Status 返回的使能状态。轴已使能时也可能静止。
 END_STRUCT
 END_TYPE]]></Declaration>
   </DUT>
