@@ -9,12 +9,9 @@ END_VAR]]></Declaration>
 // 速度和加速度必须大于 0 且严格小于 1.0E12。停车减速度允许等于最大加速度。
 // 首点速度、到位容差和传感器寻原速度由各自的使用方另行检查。
 F_AxisConfigValid := F_AxisPositionValid(Config)
-    AND (Config.lrMaxVelocity > 0)
-    AND (Config.lrMaxVelocity < 1.0E12)
-    AND (Config.lrMaxAcceleration > 0)
-    AND (Config.lrMaxAcceleration < 1.0E12)
-    AND (Config.lrStopDeceleration > 0)
-    AND (Config.lrStopDeceleration <= Config.lrMaxAcceleration);
+    AND (Config.lrMaxVelocity > 0) AND (Config.lrMaxVelocity < 1.0E12)
+    AND (Config.lrMaxAcceleration > 0) AND (Config.lrMaxAcceleration < 1.0E12)
+    AND (Config.lrStopDeceleration > 0) AND (Config.lrStopDeceleration <= Config.lrMaxAcceleration);
 ]]></ST></Implementation>
   </POU>
 </TcPlcObject>

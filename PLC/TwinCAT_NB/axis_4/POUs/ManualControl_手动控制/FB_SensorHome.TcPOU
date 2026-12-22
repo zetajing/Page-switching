@@ -117,14 +117,12 @@ CASE state OF
 
     PROBE: // 20 沿最终接近方向的反方向探测，见过开关并离开感应区或碰到该侧限位后等待换向
         IF (is_approach_forward AND is_negative_limit)
-            OR (NOT is_approach_forward AND is_positive_limit) THEN
-            state := WAIT_TURN;
-        ELSIF has_seen_cam AND NOT is_home_sensor THEN
+            OR (NOT is_approach_forward AND is_positive_limit)
+            OR (has_seen_cam AND NOT is_home_sensor) THEN
             state := WAIT_TURN;
         ELSE
-            IF is_home_sensor THEN
-                has_seen_cam := TRUE;
-            END_IF
+            // 记住本次探测是否见过开关，避免把起步时的断开误判为已离开感应区。
+            has_seen_cam := has_seen_cam OR is_home_sensor;
             JogInDirection(NOT is_approach_forward);
         END_IF
 
@@ -193,12 +191,16 @@ is_aborting := state = ABORTING;
 
 // 正限位只允许向负方向退回，负限位只允许向正方向退回。两侧同时触发时不释放。
 // 清除旧校准时也要检查退回方向，否则停车锁与校准会相互等待。
-can_release_limit_stop := (is_positive_limit AND NOT is_negative_limit
-    AND (is_jog_backward
-        OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_backward)))
-    OR (is_negative_limit AND NOT is_positive_limit
-        AND (is_jog_forward
-            OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_forward)));
+IF is_positive_limit AND NOT is_negative_limit THEN
+    can_release_limit_stop := is_jog_backward
+        OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_backward);
+ELSIF is_negative_limit AND NOT is_positive_limit THEN
+    can_release_limit_stop := is_jog_forward
+        OR (((state = RESET_REFERENCE) OR is_reset_reference) AND can_jog_forward);
+ELSE
+    // 两侧都未触发或同时触发时，不给出退限位许可。
+    can_release_limit_stop := FALSE;
+END_IF
 ]]></ST></Implementation>
     <Method Name="StartSearch" Id="{BECB1403-C41F-4C05-AC0A-015AB4E4122F}">
       <Declaration><![CDATA[METHOD PRIVATE StartSearch]]></Declaration>

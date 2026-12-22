@@ -9,9 +9,9 @@
       <ST><![CDATA[// MAIN 每次扫描都调用本块。以下条件全部满足时重新写入四轴参数，否则沿用原值。
 // 1. xAxesIdle 来自上次扫描。交接锁和反馈有效性已由本次 A02 更新。
 IF GVL_HMI.stMonitor.xAxesIdle
-    AND NOT GVL_control.xLocked
-    AND NOT GVL_control.xFeedbackInvalid
-    AND NOT GVL_motion.xBusy AND NOT GVL_motion.xUploadBusy AND NOT GVL_motion.xStart
+    AND NOT (GVL_control.xLocked OR GVL_control.xFeedbackInvalid)
+    // 轨迹运行、上传或收到启动请求时，沿用当前参数。
+    AND NOT (GVL_motion.xBusy OR GVL_motion.xUploadBusy OR GVL_motion.xStart)
 
     // 2. 逐轴复核本次 NC 状态。未使能的轴也可更新参数，但同样要检查实际速度。
     AND (GVL_sy.axis[1].Status.StandStill OR GVL_sy.axis[1].Status.Disabled)
