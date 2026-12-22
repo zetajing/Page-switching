@@ -12,6 +12,7 @@ namespace Page_switching
         private readonly AntdUI.Label[] _statusLabels;
         private readonly AntdUI.Label[] _negativeLimitLamps;
         private readonly AntdUI.Label[] _originLamps;
+        private readonly AntdUI.Label[] _homedLamps;
         private readonly AntdUI.Label[] _positiveLimitLamps;
         private bool _refreshInProgress;
         private bool _commandInProgress;
@@ -53,6 +54,8 @@ namespace Page_switching
 
             InitializeComponent();
             // 连接栏空间有限；读取错误显示省略号，悬停可查看完整变量和原因。
+            helperLabel.AutoEllipsis = true;
+            helperLabel.ShowTooltip = true;
             connectionStateLabel.AutoEllipsis = true;
             connectionStateLabel.ShowTooltip = true;
             selectedStatusLabel.AutoEllipsis = true;
@@ -82,6 +85,7 @@ namespace Page_switching
             }
 
             _negativeLimitLamps = [axis1NegativeLimitLamp, axis2NegativeLimitLamp, axis3NegativeLimitLamp, axis4NegativeLimitLamp];
+            _homedLamps = [axis1HomedLamp, axis2HomedLamp, axis3HomedLamp, axis4HomedLamp];
             _originLamps = [axis1OriginLamp, axis2OriginLamp, axis3OriginLamp, axis4OriginLamp];
             _positiveLimitLamps = [axis1PositiveLimitLamp, axis2PositiveLimitLamp, axis3PositiveLimitLamp, axis4PositiveLimitLamp];
 
@@ -204,6 +208,10 @@ namespace Page_switching
                     connected && snapshot.NegativeLimitAvailable ? snapshot.NegativeLimit : null, UiPalette.Warning);
                 UpdateSignalLamp(_originLamps[index], "原点",
                     connected ? snapshot.OriginSignal : null, UiPalette.Success);
+                // 原点是传感器当前信号，已回原是 PLC 的标定状态，两者可以不同。
+                bool hasFeedback = connected && snapshot.OriginSignal.HasValue;
+                UpdateSignalLamp(_homedLamps[index], "已回原",
+                    hasFeedback ? snapshot.IsHomed : null, UiPalette.Success);
                 UpdateSignalLamp(_positiveLimitLamps[index], "正限位",
                     connected && snapshot.PositiveLimitAvailable ? snapshot.PositiveLimit : null, UiPalette.Warning);
             }
@@ -253,12 +261,29 @@ namespace Page_switching
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
 
             bool canControlAxis = axis.CanControl;
-            // 手还按着时保持按钮启用，松手后锁住新点动，直到原轴停稳已确认。
-            bool canJog = canControlAxis && _jogSpeedLimit.HasValue && _jogStopStatus is null;
+            bool canJog = CanJog(axis, snapshot);
+            // 失去许可时主动走松手流程，避免按钮禁用后收不到 MouseUp。
+            if (_jogActive && !canJog)
+            {
+                _ = StopActiveJogAsync();
+            }
+            // 主动停车在发出停止脉冲后单独清方向，等待确认时禁止新的点动。
+            canJog = canJog && _stopRequestsInProgress == 0;
             SetCommandButtonEnabled(jogNegativeButton, canJog);
             SetCommandButtonEnabled(jogPositiveButton, canJog);
+            SetCommandButtonEnabled(enableSelectedButton, canControlAxis);
+            SetCommandButtonEnabled(disableSelectedButton, canControlAxis);
+            SetCommandButtonEnabled(resetSelectedButton, canControlAxis);
             SetCommandButtonEnabled(homeSelectedButton, canControlAxis);
             SetCommandButtonEnabled(stopSelectedButton, canControlAxis);
+        }
+
+        // 按钮刷新和按下事件共用相同条件。清除方向的操作不受启动许可限制。
+        private bool CanJog(Axis axis, AxisSnapshot snapshot)
+        {
+            return _jogSpeedLimit.HasValue && _jogStopStatus is null
+                && string.IsNullOrWhiteSpace(_axisService.LastError)
+                && axis.CanJog(snapshot, _jogActive && ReferenceEquals(_jogAxis, axis));
         }
 
         // 更新 ADS 连接文字、颜色和所有控制按钮状态。
@@ -388,28 +413,28 @@ namespace Page_switching
         private async void EnableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                enableAllButton, _axisService.EnableAllAsync, "全部轴使能请求已发送，请查看各轴实际状态");
+                enableAllButton, _axisService.EnableAllAsync, "全部轴使能");
         }
 
         // 点击后将四根轴的使能变量全部写为 false。
         private async void DisableAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                disableAllButton, _axisService.DisableAllAsync, "全部轴取消使能请求已发送，请查看各轴实际状态");
+                disableAllButton, _axisService.DisableAllAsync, "全部轴取消使能");
         }
 
         // 点击后触发四根轴的报警复位变量。
         private async void ResetAlarmButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                resetAlarmButton, _axisService.ResetAlarmsAsync, "报警复位请求已发送");
+                resetAlarmButton, _axisService.ResetAlarmsAsync, "全部轴报警复位");
         }
 
         // 点击后触发四根轴的回零变量。
         private async void HomeAllButton_Click(object? sender, EventArgs e)
         {
             await RunCommandAsync(
-                homeAllButton, HomeAllWithOffsetsAsync, "全部轴回零请求已发送");
+                homeAllButton, HomeAllWithOffsetsAsync, "全部轴回零");
         }
 
         private Task HomeAllWithOffsetsAsync(CancellationToken token)
@@ -429,8 +454,26 @@ namespace Page_switching
         // 点击后触发四根轴的停止变量。
         private async void StopAllButton_Click(object? sender, EventArgs e)
         {
-            await RunStopCommandAsync(
-                null, _axisService.StopAllAsync, "已请求全部轴停止，正在发送命令……", "全部轴停止命令已发送");
+            await RunStopCommandAsync(null, _axisService.StopAllAsync);
+        }
+
+        // 点击时固定轴对象。即使等待期间切换了选轴，命令和日志仍属于原轴。
+        private async void EnableSelectedButton_Click(object? sender, EventArgs e)
+        {
+            Axis axis = SelectedAxis;
+            await RunCommandAsync(enableSelectedButton, axis.EnableAsync, $"轴 {axis.AxisNumber} 使能");
+        }
+
+        private async void DisableSelectedButton_Click(object? sender, EventArgs e)
+        {
+            Axis axis = SelectedAxis;
+            await RunCommandAsync(disableSelectedButton, axis.DisableAsync, $"轴 {axis.AxisNumber} 撤使能");
+        }
+
+        private async void ResetSelectedButton_Click(object? sender, EventArgs e)
+        {
+            Axis axis = SelectedAxis;
+            await RunCommandAsync(resetSelectedButton, axis.ResetAlarmAsync, $"轴 {axis.AxisNumber} 报警复位");
         }
 
         // 点击后触发当前所选轴的回零变量。
@@ -446,27 +489,27 @@ namespace Page_switching
             }
 
             await RunCommandAsync(
-                homeSelectedButton, HomeSelectedAxisAsync, $"轴 {axis.AxisNumber} 回零请求已发送");
+                homeSelectedButton, HomeSelectedAxisAsync, $"轴 {axis.AxisNumber} 回零");
         }
 
         // 点击后触发当前所选轴的停止变量。
         private async void StopSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
-            await RunStopCommandAsync(
-                axis, axis.StopAsync,
-                $"已请求轴 {axis.AxisNumber} 停止，正在发送命令……", $"轴 {axis.AxisNumber} 停止命令已发送");
+            await RunStopCommandAsync(axis, axis.StopAsync);
         }
 
         // 按下负向点动按钮时启动负向点动。
         private async void JogNegativeButton_MouseDown(object? sender, MouseEventArgs e)
         {
+            if (e.Button != MouseButtons.Left) return;
             await StartJogAsync(false);
         }
 
         // 按下正向点动按钮时启动正向点动。
         private async void JogPositiveButton_MouseDown(object? sender, MouseEventArgs e)
         {
+            if (e.Button != MouseButtons.Left) return;
             await StartJogAsync(true);
         }
 
@@ -489,6 +532,8 @@ namespace Page_switching
 
             // 保存按下时的轴对象，后续切换选择框也只清零这根轴。
             Axis axis = SelectedAxis;
+            if (!CanJog(axis, axis.Snapshot.ForDisplay())) return;
+
             using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
             _pendingJogStart = request;
             _jogAxis = axis;
@@ -521,7 +566,7 @@ namespace Page_switching
                 {
                     _jogStartFailed = true;
                     _nextJogLimitRead = 0;
-                    ShowCommandResult("点动失败：" + ex.Message);
+                    ShowCommandResult($"轴 {axis.AxisNumber} 点动失败：" + ex.Message);
                 }
             }
             finally
@@ -566,6 +611,7 @@ namespace Page_switching
             _pendingJogStart?.Cancel();
             _jogActive = false;
             _jogStopStatus = $"轴 {axis.AxisNumber} 正在清除点动方向";
+            OperationJournal.Record("手动控制", _jogStopStatus);
             UpdateSelectedAxisDetails();
             string result;
             try
@@ -607,7 +653,7 @@ namespace Page_switching
         private async Task RunCommandAsync(
             AntdUI.Button button,
             Func<CancellationToken, Task> action,
-            string successMessage)
+            string operation)
         {
             if (_commandInProgress || _stopRequestsInProgress > 0 || IsDisposed)
             {
@@ -616,30 +662,26 @@ namespace Page_switching
 
             _commandInProgress = true;
             var stopRequestVersion = _stopRequestVersion;
-            // 仅当前按钮显示发送中；停止按钮不进入 Loading，仍可追加停止请求。
             button.Loading = true;
             UpdateConnectionState();
+            OperationJournal.Record("手动控制", "请求" + operation);
             try
             {
                 await action(_lifetimeCancellation.Token);
-                if (IsDisposed) return;
+                ReportCommandResult(stopRequestVersion, operation + "请求已发送，请查看实际反馈");
                 if (CanUpdateCommandStatus(stopRequestVersion))
                 {
-                    ShowCommandResult(successMessage);
                     await RefreshValuesAsync();
                 }
             }
             catch (OperationCanceledException)
             {
-                // 页面关闭时取消命令。
+                ReportCommandResult(stopRequestVersion, operation + "已取消，执行结果未确认");
             }
             catch (Exception ex)
             {
                 AdsDiagnostics.RecordException("手动命令", ex);
-                if (CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult("操作失败：" + ex.Message);
-                }
+                ReportCommandResult(stopRequestVersion, operation + "操作失败：" + ex.Message);
             }
             finally
             {
@@ -655,9 +697,7 @@ namespace Page_switching
         // 停止不受普通命令忙状态拦截；每次请求均交给轴服务排队，允许选轴停止后追加全停。
         private async Task RunStopCommandAsync(
             Axis? axis,
-            Func<CancellationToken, Task> action,
-            string requestMessage,
-            string successMessage)
+            Func<CancellationToken, Task> action)
         {
             if (IsDisposed)
             {
@@ -665,55 +705,40 @@ namespace Page_switching
             }
 
             _stopRequestsInProgress++;
-            bool is_stop_all = axis is null;
-            bool stopsJog = _jogAxis is not null && (is_stop_all || ReferenceEquals(_jogAxis, axis));
+            bool stopsJog = _jogAxis is not null && (axis is null || ReferenceEquals(_jogAxis, axis));
             if (stopsJog) _pendingJogStart?.Cancel();
             // 每次停止先递增序号，再保存本次序号，避免旧任务覆盖新的停止结果。
             _stopRequestVersion++;
             long stopRequestVersion = _stopRequestVersion;
             UpdateConnectionState();
-            ShowCommandResult(requestMessage);
-            var commandSent = false;
+            string target = axis is null ? "全部轴" : $"轴 {axis.AxisNumber} ";
+            ShowCommandResult($"已请求{target}停止，正在发送命令……");
+            bool commandSent = false;
             try
             {
-                // 显式停止照常提交，同一轴的点动清零并行排队，停止按钮不等待停稳轮询。
-                Task request = action(_lifetimeCancellation.Token);
-                if (stopsJog)
-                    _ = ConfirmJogStopAsync();
+                var token = _lifetimeCancellation.Token;
+                Task request = action(token);
+                // 停车优先发出，不等点动清方向。两项反馈都要检查，不能互相替代。
+                Task jogStop = stopsJog ? ConfirmJogStopAsync() : Task.CompletedTask;
                 await request;
                 commandSent = true;
-                if (CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult(successMessage);
-                }
-                else
-                {
-                    OperationJournal.Record("手动控制", successMessage);
-                }
+                ReportCommandResult(stopRequestVersion, $"{target}停止命令已发送，等待 PLC 确认停稳");
+                await _axisService.WaitForStopFeedbackAsync(axis?.AxisNumber, token);
+                await jogStop;
+                string result = stopsJog && _jogStopStatus is not null
+                    ? $"{target}已停稳，点动清除未确认，请检查操作日志"
+                    : $"PLC 已确认{target}停稳";
+                ReportCommandResult(stopRequestVersion, result);
             }
             catch (OperationCanceledException)
             {
-                if (CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult("停止命令已取消");
-                }
-                else
-                {
-                    OperationJournal.Record("手动控制", "停止命令已取消：" + requestMessage);
-                }
+                ReportCommandResult(stopRequestVersion, $"{target}停车操作已取消，停稳未确认");
             }
             catch (Exception ex)
             {
                 AdsDiagnostics.RecordException("手动停止", ex);
-                var message = "停止命令发送失败：" + ex.Message + "；" + requestMessage;
-                if (CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult(message);
-                }
-                else
-                {
-                    OperationJournal.Record("手动控制", message);
-                }
+                string stage = commandSent ? "停稳未确认" : "停止命令发送失败";
+                ReportCommandResult(stopRequestVersion, $"{target}{stage}：{ex.Message}");
             }
             finally
             {
@@ -731,6 +756,15 @@ namespace Page_switching
         }
 
         // 结果明确记录一次，不再由主窗体监听标签文字变化来推断。
+        // 较早的命令迟到时只留日志，不能覆盖更新的停车提示。
+        private void ReportCommandResult(long version, string message)
+        {
+            if (CanUpdateCommandStatus(version))
+                ShowCommandResult(message);
+            else
+                OperationJournal.Record("手动控制", message);
+        }
+
         private void ShowCommandResult(string message)
         {
             helperLabel.Text = message;

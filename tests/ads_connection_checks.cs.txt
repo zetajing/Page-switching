@@ -145,6 +145,16 @@ using (var service = new AxisService(new AxisServiceOptions()))
     await service.WaitForJogStoppedAsync(2, true, CancellationToken.None);
     Check(remaining.Count == 0, "必须等待新心跳且方向位清除，才可使用全轴停稳反馈。");
 
+    // 主动停车不要求方向位。单轴可独立停稳，全停必须等待四轴汇总位。
+    remaining = ReadSequence((snapshot, Frame(13, true)), (snapshot, Frame(13, true)),
+        (snapshot, Frame(14, false)), (stopped, false), (snapshot, Frame(15, false)), (stopped, true));
+    await service.WaitForStopFeedbackAsync(2, CancellationToken.None);
+    Check(remaining.Count == 0, "单轴停车应跳过旧心跳，并核实目标轴。");
+
+    remaining = ReadSequence((snapshot, Frame(16, true)), (snapshot, Frame(17, false)), (snapshot, Frame(18, true)));
+    await service.WaitForStopFeedbackAsync(null, CancellationToken.None);
+    Check(remaining.Count == 0, "全停不能使用旧心跳或单轴停稳位。");
+
     // 其他轴仍在运动时，只核对原点动轴的停稳位。
     remaining = ReadSequence((snapshot, Frame(20, false)), (snapshot, Frame(21, false)),
         (negative, false), (stopped, false), (snapshot, Frame(22, false)), (negative, false), (stopped, true));

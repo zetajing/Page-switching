@@ -8,18 +8,22 @@ namespace Page_switching
         private TableLayoutPanel axis1FeedbackLayout;
         private AntdUI.Label axis1NegativeLimitLamp;
         private AntdUI.Label axis1OriginLamp;
+        private AntdUI.Label axis1HomedLamp;
         private AntdUI.Label axis1PositiveLimitLamp;
         private TableLayoutPanel axis2FeedbackLayout;
         private AntdUI.Label axis2NegativeLimitLamp;
         private AntdUI.Label axis2OriginLamp;
+        private AntdUI.Label axis2HomedLamp;
         private AntdUI.Label axis2PositiveLimitLamp;
         private TableLayoutPanel axis3FeedbackLayout;
         private AntdUI.Label axis3NegativeLimitLamp;
         private AntdUI.Label axis3OriginLamp;
+        private AntdUI.Label axis3HomedLamp;
         private AntdUI.Label axis3PositiveLimitLamp;
         private TableLayoutPanel axis4FeedbackLayout;
         private AntdUI.Label axis4NegativeLimitLamp;
         private AntdUI.Label axis4OriginLamp;
+        private AntdUI.Label axis4HomedLamp;
         private AntdUI.Label axis4PositiveLimitLamp;
         private TableLayoutPanel rootLayout;
         private Panel headerPanel;
@@ -69,6 +73,9 @@ namespace Page_switching
         private AntdUI.Button jogNegativeButton;
         private AntdUI.Button jogPositiveButton;
         private AntdUI.Label singleAxisSectionLabel;
+        private AntdUI.Button enableSelectedButton;
+        private AntdUI.Button disableSelectedButton;
+        private AntdUI.Button resetSelectedButton;
         private AntdUI.Button homeSelectedButton;
         private AntdUI.Label homeOffsetCaptionLabel;
         private TableLayoutPanel homeOffsetEditor;
@@ -116,24 +123,28 @@ namespace Page_switching
             axis1FeedbackLayout = new TableLayoutPanel();
             axis1NegativeLimitLamp = new AntdUI.Label();
             axis1OriginLamp = new AntdUI.Label();
+            axis1HomedLamp = new AntdUI.Label();
             axis1PositiveLimitLamp = new AntdUI.Label();
             axis1StatusLabel = new AntdUI.Label();
             axis2NameLabel = new AntdUI.Label();
             axis2FeedbackLayout = new TableLayoutPanel();
             axis2NegativeLimitLamp = new AntdUI.Label();
             axis2OriginLamp = new AntdUI.Label();
+            axis2HomedLamp = new AntdUI.Label();
             axis2PositiveLimitLamp = new AntdUI.Label();
             axis2StatusLabel = new AntdUI.Label();
             axis3NameLabel = new AntdUI.Label();
             axis3FeedbackLayout = new TableLayoutPanel();
             axis3NegativeLimitLamp = new AntdUI.Label();
             axis3OriginLamp = new AntdUI.Label();
+            axis3HomedLamp = new AntdUI.Label();
             axis3PositiveLimitLamp = new AntdUI.Label();
             axis3StatusLabel = new AntdUI.Label();
             axis4NameLabel = new AntdUI.Label();
             axis4FeedbackLayout = new TableLayoutPanel();
             axis4NegativeLimitLamp = new AntdUI.Label();
             axis4OriginLamp = new AntdUI.Label();
+            axis4HomedLamp = new AntdUI.Label();
             axis4PositiveLimitLamp = new AntdUI.Label();
             axis4StatusLabel = new AntdUI.Label();
             overviewGroupCaption = new AntdUI.Label();
@@ -155,6 +166,9 @@ namespace Page_switching
             jogPositiveButton = new AntdUI.Button();
             singleAxisSectionLabel = new AntdUI.Label();
             singleAxisButtonsPanel = new FlowLayoutPanel();
+            enableSelectedButton = new AntdUI.Button();
+            disableSelectedButton = new AntdUI.Button();
+            resetSelectedButton = new AntdUI.Button();
             homeSelectedButton = new AntdUI.Button();
             homeOffsetCaptionLabel = new AntdUI.Label();
             homeOffsetEditor = new TableLayoutPanel();
@@ -184,7 +198,7 @@ namespace Page_switching
             // 
             axis4PositionIndicator.ActualPosition = null;
             axis4PositionIndicator.BackColor = Color.White;
-            axis4FeedbackLayout.SetColumnSpan(axis4PositionIndicator, 3);
+            axis4FeedbackLayout.SetColumnSpan(axis4PositionIndicator, 4);
             axis4PositionIndicator.Dock = DockStyle.Fill;
             axis4PositionIndicator.ForeColor = Color.FromArgb(15, 23, 42);
             axis4PositionIndicator.HasAlarm = false;
@@ -206,7 +220,7 @@ namespace Page_switching
             // 
             axis3PositionIndicator.ActualPosition = null;
             axis3PositionIndicator.BackColor = Color.White;
-            axis3FeedbackLayout.SetColumnSpan(axis3PositionIndicator, 3);
+            axis3FeedbackLayout.SetColumnSpan(axis3PositionIndicator, 4);
             axis3PositionIndicator.Dock = DockStyle.Fill;
             axis3PositionIndicator.ForeColor = Color.FromArgb(15, 23, 42);
             axis3PositionIndicator.HasAlarm = false;
@@ -228,7 +242,7 @@ namespace Page_switching
             // 
             axis2PositionIndicator.ActualPosition = null;
             axis2PositionIndicator.BackColor = Color.White;
-            axis2FeedbackLayout.SetColumnSpan(axis2PositionIndicator, 3);
+            axis2FeedbackLayout.SetColumnSpan(axis2PositionIndicator, 4);
             axis2PositionIndicator.Dock = DockStyle.Fill;
             axis2PositionIndicator.ForeColor = Color.FromArgb(15, 23, 42);
             axis2PositionIndicator.HasAlarm = false;
@@ -250,7 +264,7 @@ namespace Page_switching
             // 
             axis1PositionIndicator.ActualPosition = null;
             axis1PositionIndicator.BackColor = Color.White;
-            axis1FeedbackLayout.SetColumnSpan(axis1PositionIndicator, 3);
+            axis1FeedbackLayout.SetColumnSpan(axis1PositionIndicator, 4);
             axis1PositionIndicator.Dock = DockStyle.Fill;
             axis1PositionIndicator.ForeColor = Color.FromArgb(15, 23, 42);
             axis1PositionIndicator.HasAlarm = false;
@@ -558,14 +572,16 @@ namespace Page_switching
             // 
             // axis1FeedbackLayout
             // 
-            axis1FeedbackLayout.ColumnCount = 3;
-            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+            axis1FeedbackLayout.ColumnCount = 4;
+            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis1FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             axis1FeedbackLayout.Controls.Add(axis1NegativeLimitLamp, 0, 1);
             axis1FeedbackLayout.Controls.Add(axis1OriginLamp, 1, 1);
             axis1FeedbackLayout.Controls.Add(axis1PositiveLimitLamp, 2, 1);
             axis1FeedbackLayout.Controls.Add(axis1PositionIndicator, 0, 0);
+            axis1FeedbackLayout.Controls.Add(axis1HomedLamp, 3, 1);
             axis1FeedbackLayout.Dock = DockStyle.Fill;
             axis1FeedbackLayout.Location = new Point(72, 32);
             axis1FeedbackLayout.Margin = new Padding(0);
@@ -585,7 +601,7 @@ namespace Page_switching
             axis1NegativeLimitLamp.Location = new Point(2, 96);
             axis1NegativeLimitLamp.Margin = new Padding(2);
             axis1NegativeLimitLamp.Name = "axis1NegativeLimitLamp";
-            axis1NegativeLimitLamp.Size = new Size(158, 26);
+            axis1NegativeLimitLamp.Size = new Size(118, 26);
             axis1NegativeLimitLamp.TabIndex = 5;
             axis1NegativeLimitLamp.Text = "● 负限位 --";
             axis1NegativeLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -596,24 +612,38 @@ namespace Page_switching
             axis1OriginLamp.Dock = DockStyle.Fill;
             axis1OriginLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis1OriginLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis1OriginLamp.Location = new Point(164, 96);
+            axis1OriginLamp.Location = new Point(124, 96);
             axis1OriginLamp.Margin = new Padding(2);
             axis1OriginLamp.Name = "axis1OriginLamp";
-            axis1OriginLamp.Size = new Size(158, 26);
+            axis1OriginLamp.Size = new Size(118, 26);
             axis1OriginLamp.TabIndex = 6;
             axis1OriginLamp.Text = "● 原点 --";
             axis1OriginLamp.TextAlign = ContentAlignment.MiddleCenter;
             // 
+            // axis1HomedLamp
+            //
+            axis1HomedLamp.BackColor = Color.FromArgb(241, 245, 249);
+            axis1HomedLamp.Dock = DockStyle.Fill;
+            axis1HomedLamp.Font = new Font("Microsoft YaHei UI", 8F);
+            axis1HomedLamp.ForeColor = Color.FromArgb(100, 116, 139);
+            axis1HomedLamp.Location = new Point(368, 96);
+            axis1HomedLamp.Margin = new Padding(2);
+            axis1HomedLamp.Name = "axis1HomedLamp";
+            axis1HomedLamp.Size = new Size(118, 26);
+            axis1HomedLamp.TabIndex = 8;
+            axis1HomedLamp.Text = "○ 已回原 --";
+            axis1HomedLamp.TextAlign = ContentAlignment.MiddleCenter;
+            //
             // axis1PositiveLimitLamp
             // 
             axis1PositiveLimitLamp.BackColor = Color.FromArgb(241, 245, 249);
             axis1PositiveLimitLamp.Dock = DockStyle.Fill;
             axis1PositiveLimitLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis1PositiveLimitLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis1PositiveLimitLamp.Location = new Point(326, 96);
+            axis1PositiveLimitLamp.Location = new Point(246, 96);
             axis1PositiveLimitLamp.Margin = new Padding(2);
             axis1PositiveLimitLamp.Name = "axis1PositiveLimitLamp";
-            axis1PositiveLimitLamp.Size = new Size(163, 26);
+            axis1PositiveLimitLamp.Size = new Size(118, 26);
             axis1PositiveLimitLamp.TabIndex = 7;
             axis1PositiveLimitLamp.Text = "● 正限位 --";
             axis1PositiveLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -646,14 +676,16 @@ namespace Page_switching
             // 
             // axis2FeedbackLayout
             // 
-            axis2FeedbackLayout.ColumnCount = 3;
-            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+            axis2FeedbackLayout.ColumnCount = 4;
+            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis2FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             axis2FeedbackLayout.Controls.Add(axis2NegativeLimitLamp, 0, 1);
             axis2FeedbackLayout.Controls.Add(axis2OriginLamp, 1, 1);
             axis2FeedbackLayout.Controls.Add(axis2PositiveLimitLamp, 2, 1);
             axis2FeedbackLayout.Controls.Add(axis2PositionIndicator, 0, 0);
+            axis2FeedbackLayout.Controls.Add(axis2HomedLamp, 3, 1);
             axis2FeedbackLayout.Dock = DockStyle.Fill;
             axis2FeedbackLayout.Location = new Point(72, 156);
             axis2FeedbackLayout.Margin = new Padding(0);
@@ -673,7 +705,7 @@ namespace Page_switching
             axis2NegativeLimitLamp.Location = new Point(2, 96);
             axis2NegativeLimitLamp.Margin = new Padding(2);
             axis2NegativeLimitLamp.Name = "axis2NegativeLimitLamp";
-            axis2NegativeLimitLamp.Size = new Size(158, 26);
+            axis2NegativeLimitLamp.Size = new Size(118, 26);
             axis2NegativeLimitLamp.TabIndex = 8;
             axis2NegativeLimitLamp.Text = "● 负限位 --";
             axis2NegativeLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -684,24 +716,38 @@ namespace Page_switching
             axis2OriginLamp.Dock = DockStyle.Fill;
             axis2OriginLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis2OriginLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis2OriginLamp.Location = new Point(164, 96);
+            axis2OriginLamp.Location = new Point(124, 96);
             axis2OriginLamp.Margin = new Padding(2);
             axis2OriginLamp.Name = "axis2OriginLamp";
-            axis2OriginLamp.Size = new Size(158, 26);
+            axis2OriginLamp.Size = new Size(118, 26);
             axis2OriginLamp.TabIndex = 9;
             axis2OriginLamp.Text = "● 原点 --";
             axis2OriginLamp.TextAlign = ContentAlignment.MiddleCenter;
             // 
+            // axis2HomedLamp
+            //
+            axis2HomedLamp.BackColor = Color.FromArgb(241, 245, 249);
+            axis2HomedLamp.Dock = DockStyle.Fill;
+            axis2HomedLamp.Font = new Font("Microsoft YaHei UI", 8F);
+            axis2HomedLamp.ForeColor = Color.FromArgb(100, 116, 139);
+            axis2HomedLamp.Location = new Point(368, 96);
+            axis2HomedLamp.Margin = new Padding(2);
+            axis2HomedLamp.Name = "axis2HomedLamp";
+            axis2HomedLamp.Size = new Size(118, 26);
+            axis2HomedLamp.TabIndex = 11;
+            axis2HomedLamp.Text = "○ 已回原 --";
+            axis2HomedLamp.TextAlign = ContentAlignment.MiddleCenter;
+            //
             // axis2PositiveLimitLamp
             // 
             axis2PositiveLimitLamp.BackColor = Color.FromArgb(241, 245, 249);
             axis2PositiveLimitLamp.Dock = DockStyle.Fill;
             axis2PositiveLimitLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis2PositiveLimitLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis2PositiveLimitLamp.Location = new Point(326, 96);
+            axis2PositiveLimitLamp.Location = new Point(246, 96);
             axis2PositiveLimitLamp.Margin = new Padding(2);
             axis2PositiveLimitLamp.Name = "axis2PositiveLimitLamp";
-            axis2PositiveLimitLamp.Size = new Size(163, 26);
+            axis2PositiveLimitLamp.Size = new Size(118, 26);
             axis2PositiveLimitLamp.TabIndex = 10;
             axis2PositiveLimitLamp.Text = "● 正限位 --";
             axis2PositiveLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -734,14 +780,16 @@ namespace Page_switching
             // 
             // axis3FeedbackLayout
             // 
-            axis3FeedbackLayout.ColumnCount = 3;
-            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+            axis3FeedbackLayout.ColumnCount = 4;
+            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis3FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             axis3FeedbackLayout.Controls.Add(axis3NegativeLimitLamp, 0, 1);
             axis3FeedbackLayout.Controls.Add(axis3OriginLamp, 1, 1);
             axis3FeedbackLayout.Controls.Add(axis3PositiveLimitLamp, 2, 1);
             axis3FeedbackLayout.Controls.Add(axis3PositionIndicator, 0, 0);
+            axis3FeedbackLayout.Controls.Add(axis3HomedLamp, 3, 1);
             axis3FeedbackLayout.Dock = DockStyle.Fill;
             axis3FeedbackLayout.Location = new Point(72, 280);
             axis3FeedbackLayout.Margin = new Padding(0);
@@ -761,7 +809,7 @@ namespace Page_switching
             axis3NegativeLimitLamp.Location = new Point(2, 96);
             axis3NegativeLimitLamp.Margin = new Padding(2);
             axis3NegativeLimitLamp.Name = "axis3NegativeLimitLamp";
-            axis3NegativeLimitLamp.Size = new Size(158, 26);
+            axis3NegativeLimitLamp.Size = new Size(118, 26);
             axis3NegativeLimitLamp.TabIndex = 11;
             axis3NegativeLimitLamp.Text = "● 负限位 --";
             axis3NegativeLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -772,24 +820,38 @@ namespace Page_switching
             axis3OriginLamp.Dock = DockStyle.Fill;
             axis3OriginLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis3OriginLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis3OriginLamp.Location = new Point(164, 96);
+            axis3OriginLamp.Location = new Point(124, 96);
             axis3OriginLamp.Margin = new Padding(2);
             axis3OriginLamp.Name = "axis3OriginLamp";
-            axis3OriginLamp.Size = new Size(158, 26);
+            axis3OriginLamp.Size = new Size(118, 26);
             axis3OriginLamp.TabIndex = 12;
             axis3OriginLamp.Text = "● 原点 --";
             axis3OriginLamp.TextAlign = ContentAlignment.MiddleCenter;
             // 
+            // axis3HomedLamp
+            //
+            axis3HomedLamp.BackColor = Color.FromArgb(241, 245, 249);
+            axis3HomedLamp.Dock = DockStyle.Fill;
+            axis3HomedLamp.Font = new Font("Microsoft YaHei UI", 8F);
+            axis3HomedLamp.ForeColor = Color.FromArgb(100, 116, 139);
+            axis3HomedLamp.Location = new Point(368, 96);
+            axis3HomedLamp.Margin = new Padding(2);
+            axis3HomedLamp.Name = "axis3HomedLamp";
+            axis3HomedLamp.Size = new Size(118, 26);
+            axis3HomedLamp.TabIndex = 14;
+            axis3HomedLamp.Text = "○ 已回原 --";
+            axis3HomedLamp.TextAlign = ContentAlignment.MiddleCenter;
+            //
             // axis3PositiveLimitLamp
             // 
             axis3PositiveLimitLamp.BackColor = Color.FromArgb(241, 245, 249);
             axis3PositiveLimitLamp.Dock = DockStyle.Fill;
             axis3PositiveLimitLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis3PositiveLimitLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis3PositiveLimitLamp.Location = new Point(326, 96);
+            axis3PositiveLimitLamp.Location = new Point(246, 96);
             axis3PositiveLimitLamp.Margin = new Padding(2);
             axis3PositiveLimitLamp.Name = "axis3PositiveLimitLamp";
-            axis3PositiveLimitLamp.Size = new Size(163, 26);
+            axis3PositiveLimitLamp.Size = new Size(118, 26);
             axis3PositiveLimitLamp.TabIndex = 13;
             axis3PositiveLimitLamp.Text = "● 正限位 --";
             axis3PositiveLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -822,14 +884,16 @@ namespace Page_switching
             // 
             // axis4FeedbackLayout
             // 
-            axis4FeedbackLayout.ColumnCount = 3;
-            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+            axis4FeedbackLayout.ColumnCount = 4;
+            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            axis4FeedbackLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             axis4FeedbackLayout.Controls.Add(axis4NegativeLimitLamp, 0, 1);
             axis4FeedbackLayout.Controls.Add(axis4OriginLamp, 1, 1);
             axis4FeedbackLayout.Controls.Add(axis4PositiveLimitLamp, 2, 1);
             axis4FeedbackLayout.Controls.Add(axis4PositionIndicator, 0, 0);
+            axis4FeedbackLayout.Controls.Add(axis4HomedLamp, 3, 1);
             axis4FeedbackLayout.Dock = DockStyle.Fill;
             axis4FeedbackLayout.Location = new Point(72, 404);
             axis4FeedbackLayout.Margin = new Padding(0);
@@ -849,7 +913,7 @@ namespace Page_switching
             axis4NegativeLimitLamp.Location = new Point(2, 98);
             axis4NegativeLimitLamp.Margin = new Padding(2);
             axis4NegativeLimitLamp.Name = "axis4NegativeLimitLamp";
-            axis4NegativeLimitLamp.Size = new Size(158, 26);
+            axis4NegativeLimitLamp.Size = new Size(118, 26);
             axis4NegativeLimitLamp.TabIndex = 14;
             axis4NegativeLimitLamp.Text = "● 负限位 --";
             axis4NegativeLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -860,24 +924,38 @@ namespace Page_switching
             axis4OriginLamp.Dock = DockStyle.Fill;
             axis4OriginLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis4OriginLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis4OriginLamp.Location = new Point(164, 98);
+            axis4OriginLamp.Location = new Point(124, 98);
             axis4OriginLamp.Margin = new Padding(2);
             axis4OriginLamp.Name = "axis4OriginLamp";
-            axis4OriginLamp.Size = new Size(158, 26);
+            axis4OriginLamp.Size = new Size(118, 26);
             axis4OriginLamp.TabIndex = 15;
             axis4OriginLamp.Text = "● 原点 --";
             axis4OriginLamp.TextAlign = ContentAlignment.MiddleCenter;
             // 
+            // axis4HomedLamp
+            //
+            axis4HomedLamp.BackColor = Color.FromArgb(241, 245, 249);
+            axis4HomedLamp.Dock = DockStyle.Fill;
+            axis4HomedLamp.Font = new Font("Microsoft YaHei UI", 8F);
+            axis4HomedLamp.ForeColor = Color.FromArgb(100, 116, 139);
+            axis4HomedLamp.Location = new Point(368, 98);
+            axis4HomedLamp.Margin = new Padding(2);
+            axis4HomedLamp.Name = "axis4HomedLamp";
+            axis4HomedLamp.Size = new Size(118, 26);
+            axis4HomedLamp.TabIndex = 17;
+            axis4HomedLamp.Text = "○ 已回原 --";
+            axis4HomedLamp.TextAlign = ContentAlignment.MiddleCenter;
+            //
             // axis4PositiveLimitLamp
             // 
             axis4PositiveLimitLamp.BackColor = Color.FromArgb(241, 245, 249);
             axis4PositiveLimitLamp.Dock = DockStyle.Fill;
             axis4PositiveLimitLamp.Font = new Font("Microsoft YaHei UI", 8F);
             axis4PositiveLimitLamp.ForeColor = Color.FromArgb(100, 116, 139);
-            axis4PositiveLimitLamp.Location = new Point(326, 98);
+            axis4PositiveLimitLamp.Location = new Point(246, 98);
             axis4PositiveLimitLamp.Margin = new Padding(2);
             axis4PositiveLimitLamp.Name = "axis4PositiveLimitLamp";
-            axis4PositiveLimitLamp.Size = new Size(163, 26);
+            axis4PositiveLimitLamp.Size = new Size(118, 26);
             axis4PositiveLimitLamp.TabIndex = 16;
             axis4PositiveLimitLamp.Text = "● 正限位 --";
             axis4PositiveLimitLamp.TextAlign = ContentAlignment.MiddleCenter;
@@ -972,7 +1050,7 @@ namespace Page_switching
             // homeOffsetEditor
             homeOffsetEditor.ColumnCount = 2;
             homeOffsetEditor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            homeOffsetEditor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82F));
+            homeOffsetEditor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108F));
             homeOffsetEditor.Controls.Add(homeOffsetTextBox, 0, 0);
             homeOffsetEditor.Controls.Add(saveHomeOffsetButton, 1, 0);
             homeOffsetEditor.Dock = DockStyle.Fill;
@@ -1166,7 +1244,7 @@ namespace Page_switching
             jogNegativeButton.Name = "jogNegativeButton";
             jogNegativeButton.Size = new Size(160, 54);
             jogNegativeButton.TabIndex = 11;
-            jogNegativeButton.Text = "◀ 负向点动";
+            jogNegativeButton.Text = "← 负向点动";
             jogNegativeButton.MouseDown += JogNegativeButton_MouseDown;
             jogNegativeButton.MouseLeave += JogButton_MouseUp;
             jogNegativeButton.MouseUp += JogButton_MouseUp;
@@ -1186,7 +1264,7 @@ namespace Page_switching
             jogPositiveButton.Name = "jogPositiveButton";
             jogPositiveButton.Size = new Size(160, 54);
             jogPositiveButton.TabIndex = 12;
-            jogPositiveButton.Text = "正向点动 ▶";
+            jogPositiveButton.Text = "正向点动 →";
             jogPositiveButton.MouseDown += JogPositiveButton_MouseDown;
             jogPositiveButton.MouseLeave += JogButton_MouseUp;
             jogPositiveButton.MouseUp += JogButton_MouseUp;
@@ -1203,22 +1281,80 @@ namespace Page_switching
             singleAxisSectionLabel.Padding = new Padding(0, 8, 0, 0);
             singleAxisSectionLabel.Size = new Size(463, 32);
             singleAxisSectionLabel.TabIndex = 13;
-            singleAxisSectionLabel.Text = "单轴动作";
+            singleAxisSectionLabel.Text = "单轴动作（仅操作选定轴）";
             // 
             // singleAxisButtonsPanel
             // 
             singleAxisButtonsPanel.AutoSize = true;
             singleAxisButtonsPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             controlLayout.SetColumnSpan(singleAxisButtonsPanel, 2);
+            singleAxisButtonsPanel.Controls.Add(enableSelectedButton);
+            singleAxisButtonsPanel.Controls.Add(disableSelectedButton);
+            singleAxisButtonsPanel.Controls.Add(resetSelectedButton);
             singleAxisButtonsPanel.Controls.Add(homeSelectedButton);
             singleAxisButtonsPanel.Controls.Add(stopSelectedButton);
+            singleAxisButtonsPanel.SetFlowBreak(resetSelectedButton, true);
             singleAxisButtonsPanel.Dock = DockStyle.Top;
             singleAxisButtonsPanel.Location = new Point(0, 303);
             singleAxisButtonsPanel.Margin = new Padding(0);
             singleAxisButtonsPanel.Name = "singleAxisButtonsPanel";
-            singleAxisButtonsPanel.Size = new Size(467, 58);
+            singleAxisButtonsPanel.Size = new Size(467, 112);
             singleAxisButtonsPanel.TabIndex = 14;
-            // 
+            //
+            // enableSelectedButton
+            //
+            enableSelectedButton.BackColor = Color.FromArgb(248, 250, 252);
+            enableSelectedButton.BackHover = Color.FromArgb(226, 232, 240);
+            enableSelectedButton.BorderWidth = 1F;
+            enableSelectedButton.Cursor = Cursors.Hand;
+            enableSelectedButton.DefaultBack = Color.FromArgb(248, 250, 252);
+            enableSelectedButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
+            enableSelectedButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            enableSelectedButton.ForeColor = Color.FromArgb(15, 23, 42);
+            enableSelectedButton.Location = new Point(2, 2);
+            enableSelectedButton.Margin = new Padding(2);
+            enableSelectedButton.Name = "enableSelectedButton";
+            enableSelectedButton.Size = new Size(124, 50);
+            enableSelectedButton.TabIndex = 0;
+            enableSelectedButton.Text = "使能";
+            enableSelectedButton.Click += EnableSelectedButton_Click;
+            //
+            // disableSelectedButton
+            //
+            disableSelectedButton.BackColor = Color.FromArgb(248, 250, 252);
+            disableSelectedButton.BackHover = Color.FromArgb(226, 232, 240);
+            disableSelectedButton.BorderWidth = 1F;
+            disableSelectedButton.Cursor = Cursors.Hand;
+            disableSelectedButton.DefaultBack = Color.FromArgb(248, 250, 252);
+            disableSelectedButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
+            disableSelectedButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            disableSelectedButton.ForeColor = Color.FromArgb(15, 23, 42);
+            disableSelectedButton.Location = new Point(130, 2);
+            disableSelectedButton.Margin = new Padding(2);
+            disableSelectedButton.Name = "disableSelectedButton";
+            disableSelectedButton.Size = new Size(124, 50);
+            disableSelectedButton.TabIndex = 1;
+            disableSelectedButton.Text = "撤使能";
+            disableSelectedButton.Click += DisableSelectedButton_Click;
+            //
+            // resetSelectedButton
+            //
+            resetSelectedButton.BackColor = Color.FromArgb(248, 250, 252);
+            resetSelectedButton.BackHover = Color.FromArgb(226, 232, 240);
+            resetSelectedButton.BorderWidth = 1F;
+            resetSelectedButton.Cursor = Cursors.Hand;
+            resetSelectedButton.DefaultBack = Color.FromArgb(248, 250, 252);
+            resetSelectedButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
+            resetSelectedButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+            resetSelectedButton.ForeColor = Color.FromArgb(15, 23, 42);
+            resetSelectedButton.Location = new Point(258, 2);
+            resetSelectedButton.Margin = new Padding(2);
+            resetSelectedButton.Name = "resetSelectedButton";
+            resetSelectedButton.Size = new Size(124, 50);
+            resetSelectedButton.TabIndex = 2;
+            resetSelectedButton.Text = "报警复位";
+            resetSelectedButton.Click += ResetSelectedButton_Click;
+            //
             // homeSelectedButton
             // 
             homeSelectedButton.BackColor = Color.FromArgb(248, 250, 252);
@@ -1229,7 +1365,7 @@ namespace Page_switching
             homeSelectedButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             homeSelectedButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             homeSelectedButton.ForeColor = Color.FromArgb(15, 23, 42);
-            homeSelectedButton.Location = new Point(2, 2);
+            homeSelectedButton.Location = new Point(2, 56);
             homeSelectedButton.Margin = new Padding(2);
             homeSelectedButton.Name = "homeSelectedButton";
             homeSelectedButton.Size = new Size(160, 54);
@@ -1244,7 +1380,7 @@ namespace Page_switching
             stopSelectedButton.DefaultBack = Color.FromArgb(185, 28, 28);
             stopSelectedButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             stopSelectedButton.ForeColor = Color.White;
-            stopSelectedButton.Location = new Point(166, 2);
+            stopSelectedButton.Location = new Point(166, 56);
             stopSelectedButton.Margin = new Padding(2);
             stopSelectedButton.Name = "stopSelectedButton";
             stopSelectedButton.Size = new Size(160, 54);
@@ -1261,9 +1397,10 @@ namespace Page_switching
             helperLabel.Location = new Point(2, 361);
             helperLabel.Margin = new Padding(2, 0, 2, 0);
             helperLabel.Name = "helperLabel";
-            helperLabel.Padding = new Padding(0, 12, 0, 0);
+            helperLabel.Padding = new Padding(0, 4, 0, 0);
             helperLabel.Size = new Size(463, 167);
             helperLabel.TabIndex = 10;
+            helperLabel.TextAlign = ContentAlignment.TopLeft;
             helperLabel.Text = "提示：点动按钮按下运行，松开立即停止。";
             // 
             // controlGroupCaption

@@ -38,6 +38,25 @@ public sealed class Axis
         }
     }
 
+    // 点动比普通命令多检查实际反馈。按住期间的正常运动不能被误判为新的启动请求。
+    internal bool CanJog(AxisSnapshot feedback, bool isJogging)
+    {
+        if (!CanControl || feedback.AxisNumber != AxisNumber || feedback.IsFeedbackExpired)
+            return false;
+
+        if (!feedback.ActualPosition.HasValue || !feedback.Speed.HasValue || !feedback.IsEnabled)
+            return false;
+
+        if (feedback.HasAlarm || feedback.NegativeLimit || feedback.PositiveLimit)
+            return false;
+
+        // 旧 PLC 没有运动位和点动原因码，仍按基础反馈及原有 PLC 联锁处理。
+        if (!isJogging && feedback.IsMoving == true)
+            return false;
+
+        return string.IsNullOrEmpty(feedback.JogBlockReason);
+    }
+
     // 只有共享服务读取完一帧后才替换反馈，页面不直接改轴状态。
     internal void UpdateSnapshot(AxisSnapshot snapshot)
     {
@@ -47,19 +66,19 @@ public sealed class Axis
         }
     }
 
-    // 只使能本轴。
+    /// <summary>发送本轴使能请求。实际使能状态由 PLC 反馈的 Snapshot.IsEnabled 确认。</summary>
     public Task EnableAsync(CancellationToken cancellationToken)
     {
         return _axisService.SetAxisEnabledAsync(AxisNumber, true, cancellationToken);
     }
 
-    // 只取消本轴使能。
+    /// <summary>发送本轴撤使能请求，不修改其他轴的使能位。</summary>
     public Task DisableAsync(CancellationToken cancellationToken)
     {
         return _axisService.SetAxisEnabledAsync(AxisNumber, false, cancellationToken);
     }
 
-    // 请求本轴报警复位，服务负责置位和清零。
+    /// <summary>请求本轴报警复位。服务负责发出脉冲，是否仍有报警看 Snapshot.HasAlarm。</summary>
     public Task ResetAlarmAsync(CancellationToken cancellationToken)
     {
         return _axisService.ResetAxisAlarmAsync(AxisNumber, cancellationToken);
@@ -77,7 +96,7 @@ public sealed class Axis
         return _axisService.HomeAxisAsync(AxisNumber, home_offset, token);
     }
 
-    // 请求本轴停止；是否已经停稳仍查看实际反馈。
+    /// <summary>发送本轴停止脉冲。手动页另行等待 PLC 心跳更新并核实停稳位。</summary>
     public Task StopAsync(CancellationToken cancellationToken)
     {
         return _axisService.StopAxisAsync(AxisNumber, cancellationToken);

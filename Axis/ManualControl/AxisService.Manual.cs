@@ -8,8 +8,8 @@ public sealed partial class AxisService
 {
     // 保留手动页原有速度上限；各轴还受 PLC 实际配置约束。
     public const int ManualJogSpeedCeiling = 180;
-    private const int JOG_STOP_TIMEOUT_SECONDS = 5;
-    private const int JOG_STOP_POLL_INTERVAL_MS = 100;
+    private const int STOP_TIMEOUT_SECONDS = 5;
+    private const int STOP_POLL_INTERVAL_MS = 100;
     private const int MANUAL_PULSE_MILLISECONDS = 50;
     private const int HOME_PREPARATION_TIMEOUT_MILLISECONDS = 1000;
 
@@ -344,14 +344,26 @@ public sealed partial class AxisService
     }
 
     // 松开后确认的是本次点动实际写入的方向位，以及 PLC 计算的停稳状态。
-    internal async Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken cancellationToken)
+    internal Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken cancellationToken)
     {
         ValidateAxisNumber(axisNumber);
         var map = _options.AxisSymbols[axisNumber - 1];
         string direction = positive ? map.JogPositiveCommand : map.JogNegativeCommand;
-        string stopped = $"GVL_axis.Axis{axisNumber}.xStopped";
+        return WaitForStoppedAsync(axisNumber, direction, cancellationToken);
+    }
+
+    // 单轴停车只看目标轴。全停传入空轴号，必须等 PLC 确认四轴都停稳。
+    internal Task WaitForStopFeedbackAsync(int? axisNumber, CancellationToken cancellationToken)
+    {
+        if (axisNumber.HasValue) ValidateAxisNumber(axisNumber.Value);
+        return WaitForStoppedAsync(axisNumber, null, cancellationToken);
+    }
+
+    private async Task WaitForStoppedAsync(int? axisNumber, string? direction, CancellationToken cancellationToken)
+    {
+        string stopped = axisNumber.HasValue ? $"GVL_axis.Axis{axisNumber}.xStopped" : _options.SnapshotSymbol;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(JOG_STOP_TIMEOUT_SECONDS));
+        timeout.CancelAfter(TimeSpan.FromSeconds(STOP_TIMEOUT_SECONDS));
         var token = timeout.Token;
         AdsClient? previousClient = null;
         uint? previousHeartbeat = null;
@@ -366,7 +378,7 @@ public sealed partial class AxisService
                     var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
                     var frame = await client.ReadAnyAsync<PlcMachineMonitor>(symbol, cancellationToken: token).ConfigureAwait(false);
                     frame.ValidateLayout();
-                    // 清方向后首帧只作基线；PLC 必须刷新心跳，防止使用点动前的停稳值。
+                    // 命令结束后的首帧只作基线，同一连接的心跳更新后才判断停稳。
                     bool is_same_client = ReferenceEquals(previousClient, client);
                     bool has_heartbeat_changed = previousHeartbeat.HasValue
                         && previousHeartbeat.Value != frame.Heartbeat;
@@ -376,22 +388,25 @@ public sealed partial class AxisService
                     previousHeartbeat = frame.Heartbeat;
                     if (is_new_feedback)
                     {
-                        symbol = direction;
-                        bool directionOn = await client.ReadAnyAsync<bool>(symbol, cancellationToken: token).ConfigureAwait(false);
-                        if (!directionOn)
+                        // 松开点动还要核实原方向已清零，主动停车本身不写方向位。
+                        bool directionOn = false;
+                        if (direction is not null)
                         {
-                            // 全部停稳时基础帧足够；其他轴在动时读取本轴停稳位。
-                            bool axisStopped = frame.AxesStopped;
-                            if (!axisStopped)
-                            {
-                                symbol = stopped;
-                                axisStopped = await client.ReadAnyAsync<bool>(symbol, cancellationToken: token)
-                                    .ConfigureAwait(false);
-                            }
-
-                            token.ThrowIfCancellationRequested();
-                            if (axisStopped) return;
+                            symbol = direction;
+                            directionOn = await client.ReadAnyAsync<bool>(symbol, cancellationToken: token)
+                                .ConfigureAwait(false);
                         }
+
+                        bool stoppedConfirmed = frame.AxesStopped;
+                        if (!directionOn && !stoppedConfirmed && axisNumber.HasValue)
+                        {
+                            symbol = stopped;
+                            stoppedConfirmed = await client.ReadAnyAsync<bool>(symbol, cancellationToken: token)
+                                .ConfigureAwait(false);
+                        }
+
+                        token.ThrowIfCancellationRequested();
+                        if (!directionOn && stoppedConfirmed) return;
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -404,12 +419,13 @@ public sealed partial class AxisService
                 }
 
                 // 等待下一轮时释放 ADS 门锁，停止按钮和控制站心跳仍可按原方式提交。
-                await Task.Delay(JOG_STOP_POLL_INTERVAL_MS, token).ConfigureAwait(false);
+                await Task.Delay(STOP_POLL_INTERVAL_MS, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException($"{JOG_STOP_TIMEOUT_SECONDS} 秒内未收到有效停稳确认，请检查 {direction} 和 {stopped}。");
+            string symbols = direction is null ? stopped : $"{direction} 和 {stopped}";
+            throw new TimeoutException($"{STOP_TIMEOUT_SECONDS} 秒内未收到有效停稳确认，请检查 {symbols}。");
         }
     }
 
