@@ -139,10 +139,54 @@ using (var service = new AxisService(new AxisServiceOptions()))
         return remaining;
     }
 
+    PlcManualDiagnostics Diagnostics(uint heartbeat, bool valid) => new()
+    {
+        Version = PlcManualDiagnostics.LayoutVersion,
+        Size = PlcManualDiagnostics.ByteSize,
+        Heartbeat = heartbeat,
+        Axis2 = new PlcManualAxisDiagnostics { FeedbackValid = valid }
+    };
+
+    const string diagnostic = PlcManualDiagnostics.Symbol;
+    var enabledFrame = Frame(3, true);
+    enabledFrame.Axis2.Enabled = true;
+    var wrongAxis = Frame(2, true);
+    wrongAxis.Axis1.Enabled = true;
+    var enableReads = ReadSequence((snapshot, Frame(1, true)), (snapshot, wrongAxis),
+        (snapshot, enabledFrame), (diagnostic, Diagnostics(4, true)),
+        (snapshot, enabledFrame), (diagnostic, Diagnostics(3, true)));
+    await service.WaitForEnabledFeedbackAsync(2, true, CancellationToken.None);
+    Check(enableReads.Count == 0, "其他轴使能或诊断心跳不一致都不能确认目标轴。");
+
+    var disableReads = ReadSequence((snapshot, Frame(5, true)), (snapshot, Frame(5, true)),
+        (snapshot, Frame(6, true)), (diagnostic, Diagnostics(6, false)),
+        (snapshot, Frame(7, true)), (diagnostic, Diagnostics(7, true)));
+    await service.WaitForEnabledFeedbackAsync(2, false, CancellationToken.None);
+    Check(disableReads.Count == 0, "旧心跳或无效 NC 的 false 不能确认撤使能。");
+
+    var invalidDiagnostics = Diagnostics(9, true);
+    invalidDiagnostics.Size = 0;
+    ReadSequence((snapshot, Frame(8, true)), (snapshot, Frame(9, true)), (diagnostic, invalidDiagnostics));
+    await ExpectFailure<InvalidDataException>(service.WaitForEnabledFeedbackAsync(2, false, CancellationToken.None));
+
+    using (var cancelled = new CancellationTokenSource())
+    {
+        cancelled.Cancel();
+        await ExpectFailure<OperationCanceledException>(service.WaitForEnabledFeedbackAsync(2, true, cancelled.Token));
+    }
+
+    AdsClient.OnRead = (address, _) => Task.FromResult<object>(Frame(10, true));
+    var enableTimeout = await ExpectFailure<TimeoutException>(
+        service.WaitForEnabledFeedbackAsync(2, false, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(8)));
+    Check(enableTimeout.Message.Contains("有效使能反馈"), "心跳冻结时须限时退出，禁止以默认值确认。");
+
     // 旧心跳不读方向；方向仍置位时，即使四轴停稳也不能确认。
+    var released = Frame(12, true);
+    released.Axis2.ActualPosition = -0.018429;
     var remaining = ReadSequence((snapshot, Frame(10, true)), (snapshot, Frame(10, true)),
-        (snapshot, Frame(11, true)), (positive, true), (snapshot, Frame(12, true)), (positive, false));
-    await service.WaitForJogStoppedAsync(2, true, CancellationToken.None);
+        (snapshot, Frame(11, true)), (positive, true), (snapshot, released), (positive, false));
+    double? stopPosition = await service.WaitForJogStoppedAsync(2, true, CancellationToken.None);
+    Check(stopPosition == -0.018429, "停稳后返回原点动轴的位置。");
     Check(remaining.Count == 0, "必须等待新心跳且方向位清除，才可使用全轴停稳反馈。");
 
     // 主动停车不要求方向位。单轴可独立停稳，全停必须等待四轴汇总位。

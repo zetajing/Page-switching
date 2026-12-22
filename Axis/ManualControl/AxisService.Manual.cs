@@ -8,8 +8,8 @@ public sealed partial class AxisService
 {
     // 保留手动页原有速度上限；各轴还受 PLC 实际配置约束。
     public const int ManualJogSpeedCeiling = 180;
-    private const int STOP_TIMEOUT_SECONDS = 5;
-    private const int STOP_POLL_INTERVAL_MS = 100;
+    private const int FEEDBACK_TIMEOUT_SECONDS = 5;
+    private const int FEEDBACK_POLL_INTERVAL_MS = 100;
     private const int MANUAL_PULSE_MILLISECONDS = 50;
     private const int HOME_PREPARATION_TIMEOUT_MILLISECONDS = 1000;
 
@@ -85,6 +85,89 @@ public sealed partial class AxisService
             throw new InvalidOperationException($"轴 {axisNumber} 尚未配置 ADS 控制符号。");
         }
         return WriteAllAsync(new string[] { symbol }, enabled, cancellationToken);
+    }
+
+    // 写入成功只说明命令已送达。等待期间只读反馈，绝不重复写使能位。
+    internal async Task WaitForEnabledFeedbackAsync(int axisNumber, bool enabled, CancellationToken cancellationToken)
+    {
+        ValidateAxisNumber(axisNumber);
+        var client = GetConnectedClient() ?? throw new InvalidOperationException("ADS 尚未连接。");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(FEEDBACK_TIMEOUT_SECONDS));
+        var token = timeout.Token;
+        uint? firstHeartbeat = null;
+        try
+        {
+            while (true)
+            {
+                await _operationGate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (!ReferenceEquals(client, GetConnectedClient()))
+                        throw new InvalidOperationException("ADS 连接已改变，不能沿用上次命令的反馈。");
+
+                    var frame = await client.ReadAnyAsync<PlcMachineMonitor>(
+                        _options.SnapshotSymbol, cancellationToken: token).ConfigureAwait(false);
+                    frame.ValidateLayout();
+                    firstHeartbeat ??= frame.Heartbeat;
+
+                    // 写入后的第一帧只作基线。撤使能尤其不能把无效反馈的默认 false 当成成功。
+                    var axis = GetAxisFeedback(frame, axisNumber);
+                    if (frame.Heartbeat != firstHeartbeat && axis.Enabled == enabled)
+                    {
+                        bool valid = await ReadEnableFeedbackValidAsync(client, axisNumber, frame.Heartbeat, token)
+                            .ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        if (valid) return;
+                    }
+                }
+                finally
+                {
+                    _operationGate.Release();
+                }
+
+                // 间隔等待时不能占住 ADS，停车和心跳仍能正常提交。
+                await Task.Delay(FEEDBACK_POLL_INTERVAL_MS, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{FEEDBACK_TIMEOUT_SECONDS} 秒内未收到符合请求的有效使能反馈。");
+        }
+    }
+
+    // 使能位来自基础帧，NC 反馈有效位来自同一心跳的诊断帧。
+    private static async Task<bool> ReadEnableFeedbackValidAsync(
+        AdsClient client, int axisNumber, uint heartbeat, CancellationToken token)
+    {
+        var diagnostics = await client.ReadAnyAsync<PlcManualDiagnostics>(
+            PlcManualDiagnostics.Symbol, cancellationToken: token).ConfigureAwait(false);
+        if (diagnostics.Version != PlcManualDiagnostics.LayoutVersion ||
+            diagnostics.Size != PlcManualDiagnostics.ByteSize)
+            throw new InvalidDataException("手动诊断布局不匹配。");
+
+        if (diagnostics.Heartbeat != heartbeat) return false;
+
+        return axisNumber switch
+        {
+            1 => diagnostics.Axis1.FeedbackValid,
+            2 => diagnostics.Axis2.FeedbackValid,
+            3 => diagnostics.Axis3.FeedbackValid,
+            4 => diagnostics.Axis4.FeedbackValid,
+            _ => throw new ArgumentOutOfRangeException(nameof(axisNumber))
+        };
+    }
+
+    private static PlcAxisMonitor GetAxisFeedback(PlcMachineMonitor frame, int axisNumber)
+    {
+        return axisNumber switch
+        {
+            1 => frame.Axis1,
+            2 => frame.Axis2,
+            3 => frame.Axis3,
+            4 => frame.Axis4,
+            _ => throw new ArgumentOutOfRangeException(nameof(axisNumber))
+        };
     }
 
     // 将一组布尔变量批量写成指定值。
@@ -344,7 +427,7 @@ public sealed partial class AxisService
     }
 
     // 松开后确认的是本次点动实际写入的方向位，以及 PLC 计算的停稳状态。
-    internal Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken cancellationToken)
+    internal Task<double?> WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken cancellationToken)
     {
         ValidateAxisNumber(axisNumber);
         var map = _options.AxisSymbols[axisNumber - 1];
@@ -359,11 +442,11 @@ public sealed partial class AxisService
         return WaitForStoppedAsync(axisNumber, null, cancellationToken);
     }
 
-    private async Task WaitForStoppedAsync(int? axisNumber, string? direction, CancellationToken cancellationToken)
+    private async Task<double?> WaitForStoppedAsync(int? axisNumber, string? direction, CancellationToken cancellationToken)
     {
         string stopped = axisNumber.HasValue ? $"GVL_axis.Axis{axisNumber}.xStopped" : _options.SnapshotSymbol;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(STOP_TIMEOUT_SECONDS));
+        timeout.CancelAfter(TimeSpan.FromSeconds(FEEDBACK_TIMEOUT_SECONDS));
         var token = timeout.Token;
         AdsClient? previousClient = null;
         uint? previousHeartbeat = null;
@@ -406,7 +489,13 @@ public sealed partial class AxisService
                         }
 
                         token.ThrowIfCancellationRequested();
-                        if (!directionOn && stoppedConfirmed) return;
+                        if (!directionOn && stoppedConfirmed)
+                        {
+                            // 短点动可能发生在两次界面刷新之间。复用确认帧的位置，不增加 ADS 读取。
+                            if (direction is null || !axisNumber.HasValue) return null;
+                            double position = GetAxisFeedback(frame, axisNumber.Value).ActualPosition;
+                            return double.IsFinite(position) ? position : null;
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -419,13 +508,13 @@ public sealed partial class AxisService
                 }
 
                 // 等待下一轮时释放 ADS 门锁，停止按钮和控制站心跳仍可按原方式提交。
-                await Task.Delay(STOP_POLL_INTERVAL_MS, token).ConfigureAwait(false);
+                await Task.Delay(FEEDBACK_POLL_INTERVAL_MS, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             string symbols = direction is null ? stopped : $"{direction} 和 {stopped}";
-            throw new TimeoutException($"{STOP_TIMEOUT_SECONDS} 秒内未收到有效停稳确认，请检查 {symbols}。");
+            throw new TimeoutException($"{FEEDBACK_TIMEOUT_SECONDS} 秒内未收到有效停稳确认，请检查 {symbols}。");
         }
     }
 

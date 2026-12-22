@@ -17,6 +17,7 @@ class AdsConnectionChecks(unittest.TestCase):
                 for name in (
                     "Axis/AxisService.cs", "Axis/ManualControl/AxisService.Manual.cs",
                     "Axis/Feedback/AxisSnapshot.cs", "Axis/Feedback/MachineMonitorSnapshot.cs",
+                    "Axis/Feedback/PlcManualDiagnostics.cs",
                     "Axis/Feedback/PlcMachineMonitor.cs", "Infrastructure/AdsDiagnostics.cs",
                 )
             )

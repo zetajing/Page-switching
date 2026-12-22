@@ -91,7 +91,10 @@ namespace Page_switching
             switch (control)
             {
                 case AntdUI.Button button:
-                    // 点动由按下和松开流程记录。清空日志、重置视图不生成通用点击记录。
+                    // 手动页自行记录轴号、请求和反馈，通用“点击”记录会重复且缺少轴号。
+                    if (page is Manual) break;
+
+                    // 其他页面保留原来的过滤规则。
                     bool is_jog = button.Name == "jogNegativeButton" || button.Name == "jogPositiveButton";
                     bool is_view_action = button.Name == "clearLogButton" || button.Name == "resetViewButton";
                     if (is_jog || is_view_action)

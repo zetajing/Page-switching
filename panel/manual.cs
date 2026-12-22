@@ -13,17 +13,25 @@ namespace Page_switching
         private readonly AntdUI.Label[] _negativeLimitLamps;
         private readonly AntdUI.Label[] _originLamps;
         private readonly AntdUI.Label[] _homedLamps;
+        private readonly AntdUI.Label[] _enabledLamps;
         private readonly AntdUI.Label[] _positiveLimitLamps;
         private bool _refreshInProgress;
         private bool _commandInProgress;
         // 停止可以在普通命令等待时继续受理；计数拦截普通命令，版本防止旧结果覆盖新提示。
         private int _stopRequestsInProgress;
-        private long _stopRequestVersion;
+        private long _resultVersion;
+        // 每根轴独立等待反馈，切轴后不能取消上一根轴的确认。
+        private readonly CancellationTokenSource?[] _pendingEnableFeedback;
+        private readonly bool[] _expectedEnabled;
 
         // 按下时保存轴和方向。松手后 _jogActive 变为 false，但确认停稳后才清空 _jogAxis。
         private bool _jogActive;
         private bool _jogPositive;
         private bool _jogStartFailed;
+        private bool _jogDirectionSent;
+        private bool _jogMotionSeen;
+        private double _jogPeakSpeed;
+        private double _jogStartPosition;
         private Axis? _jogAxis;
         private CancellationTokenSource? _pendingJogStart;
         private Task _jogStopTask = Task.CompletedTask;
@@ -51,9 +59,13 @@ namespace Page_switching
         {
             _axisService = axisService ?? throw new ArgumentNullException(nameof(axisService));
             _ownsAxisService = ownsAxisService;
+            _pendingEnableFeedback = new CancellationTokenSource?[axisService.Axes.Count];
+            _expectedEnabled = new bool[axisService.Axes.Count];
 
             InitializeComponent();
             // 连接栏空间有限；读取错误显示省略号，悬停可查看完整变量和原因。
+            lastJogLabel.AutoEllipsis = true;
+            lastJogLabel.ShowTooltip = true;
             helperLabel.AutoEllipsis = true;
             helperLabel.ShowTooltip = true;
             connectionStateLabel.AutoEllipsis = true;
@@ -85,6 +97,7 @@ namespace Page_switching
             }
 
             _negativeLimitLamps = [axis1NegativeLimitLamp, axis2NegativeLimitLamp, axis3NegativeLimitLamp, axis4NegativeLimitLamp];
+            _enabledLamps = [axis1EnabledLamp, axis2EnabledLamp, axis3EnabledLamp, axis4EnabledLamp];
             _homedLamps = [axis1HomedLamp, axis2HomedLamp, axis3HomedLamp, axis4HomedLamp];
             _originLamps = [axis1OriginLamp, axis2OriginLamp, axis3OriginLamp, axis4OriginLamp];
             _positiveLimitLamps = [axis1PositiveLimitLamp, axis2PositiveLimitLamp, axis3PositiveLimitLamp, axis4PositiveLimitLamp];
@@ -151,7 +164,7 @@ namespace Page_switching
             }
 
             _refreshInProgress = true;
-            var stopRequestVersion = _stopRequestVersion;
+            var resultVersion = _resultVersion;
             try
             {
                 var snapshots = await _axisService.ReadSnapshotAsync(_lifetimeCancellation.Token);
@@ -176,7 +189,7 @@ namespace Page_switching
                     return;
                 }
                 var message = "刷新失败：" + ex.Message;
-                if (CanUpdateCommandStatus(stopRequestVersion) && helperLabel.Text != message)
+                if (CanUpdateCommandStatus(resultVersion) && helperLabel.Text != message)
                     ShowCommandResult(message);
                 UpdateAxisOverview(Array.Empty<AxisSnapshot>());
                 UpdateConnectionState();
@@ -201,6 +214,7 @@ namespace Page_switching
                     _axisService.MinimumPosition,
                     _axisService.MaximumPosition,
                     _axisService.IsConnected);
+                TrackJogFeedback(snapshot);
                 _statusLabels[index].Text = GetAxisStatusText(snapshot);
                 _statusLabels[index].ForeColor = GetStatusColor(snapshot);
                 var connected = _axisService.IsConnected;
@@ -210,6 +224,10 @@ namespace Page_switching
                     connected ? snapshot.OriginSignal : null, UiPalette.Success);
                 // 原点是传感器当前信号，已回原是 PLC 的标定状态，两者可以不同。
                 bool hasFeedback = connected && snapshot.OriginSignal.HasValue;
+                string enableText = snapshot.IsEnabled ? "已使能" : "未使能";
+                if (!hasFeedback) enableText = "使能";
+                UpdateSignalLamp(_enabledLamps[index], enableText,
+                    hasFeedback ? snapshot.IsEnabled : null, UiPalette.Success);
                 UpdateSignalLamp(_homedLamps[index], "已回原",
                     hasFeedback ? snapshot.IsHomed : null, UiPalette.Success);
                 UpdateSignalLamp(_positiveLimitLamps[index], "正限位",
@@ -218,6 +236,21 @@ namespace Page_switching
         }
 
         // 根据布尔信号更新一个状态灯的文字和颜色。
+        // 只统计本次按下的轴，保留采样速度的正负号。界面采样值不等于 NC 真实峰值。
+        private void TrackJogFeedback(AxisSnapshot snapshot)
+        {
+            if (!_jogActive || !_jogDirectionSent || _jogAxis?.AxisNumber != snapshot.AxisNumber)
+                return;
+
+            double speed = snapshot.Speed ?? 0;
+            if (Math.Abs(speed) > Math.Abs(_jogPeakSpeed))
+                _jogPeakSpeed = speed;
+
+            if (_jogMotionSeen || (snapshot.IsMoving != true && speed == 0)) return;
+            _jogMotionSeen = true;
+            ShowCommandResult($"轴 {snapshot.AxisNumber} 已检测到运动，实际速度 {FormatValue(snapshot.Speed)}");
+        }
+
         private static void UpdateSignalLamp(AntdUI.Label lamp, string caption, bool? active, Color activeColor)
         {
             // 无效、触发和未触发分别赋值，便于检查文字、颜色和实际信号。
@@ -259,6 +292,7 @@ namespace Page_switching
             selectedStatusLabel.ForeColor = _jogStopStatus is null ? GetStatusColor(snapshot) : UiPalette.Warning;
             selectedActualLabel.Text = FormatValue(snapshot.ActualPosition);
             selectedSpeedLabel.Text = FormatValue(snapshot.Speed);
+            selectedSpeedLabel.ForeColor = snapshot.Speed is > 0 or < 0 ? UiPalette.Success : UiPalette.SecondaryText;
 
             bool canControlAxis = axis.CanControl;
             bool canJog = CanJog(axis, snapshot);
@@ -333,7 +367,7 @@ namespace Page_switching
             catch (InvalidDataException ex)
             {
                 homeOffsetTextBox.Clear();
-                ShowCommandResult("原点偏移读取失败：" + ex.Message);
+                ShowCommandResult($"轴 {SelectedAxis.AxisNumber} 原点偏移读取失败：" + ex.Message);
             }
         }
 
@@ -344,7 +378,7 @@ namespace Page_switching
                     CultureInfo.CurrentCulture, out double home_offset)
                 || !double.IsFinite(home_offset))
             {
-                ShowCommandResult("请输入有限的原点偏移数值，单位跟随 NC 轴。");
+                ShowCommandResult($"轴 {axis_number} 请输入有限的原点偏移数值，单位跟随 NC 轴。");
                 return;
             }
 
@@ -357,7 +391,7 @@ namespace Page_switching
             catch (Exception ex)
             {
                 AdsDiagnostics.RecordException("原点偏移保存", ex);
-                ShowCommandResult("原点偏移保存失败：" + ex.Message);
+                ShowCommandResult($"轴 {axis_number} 原点偏移保存失败：" + ex.Message);
             }
         }
 
@@ -461,13 +495,15 @@ namespace Page_switching
         private async void EnableSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
-            await RunCommandAsync(enableSelectedButton, axis.EnableAsync, $"轴 {axis.AxisNumber} 使能");
+            await RunCommandAsync(enableSelectedButton, axis.EnableAsync, $"轴 {axis.AxisNumber} 使能",
+                enableAxis: axis, enabled: true);
         }
 
         private async void DisableSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
-            await RunCommandAsync(disableSelectedButton, axis.DisableAsync, $"轴 {axis.AxisNumber} 撤使能");
+            await RunCommandAsync(disableSelectedButton, axis.DisableAsync, $"轴 {axis.AxisNumber} 撤使能",
+                enableAxis: axis, enabled: false);
         }
 
         private async void ResetSelectedButton_Click(object? sender, EventArgs e)
@@ -532,7 +568,8 @@ namespace Page_switching
 
             // 保存按下时的轴对象，后续切换选择框也只清零这根轴。
             Axis axis = SelectedAxis;
-            if (!CanJog(axis, axis.Snapshot.ForDisplay())) return;
+            var feedback = axis.Snapshot.ForDisplay();
+            if (!CanJog(axis, feedback) || !feedback.ActualPosition.HasValue) return;
 
             using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
             _pendingJogStart = request;
@@ -540,8 +577,11 @@ namespace Page_switching
             _jogPositive = positive;
             _jogActive = true;
             _jogStartFailed = false;
-            // 保存点动开始时的停止序号；旧点动结果不能覆盖之后的停止提示。
-            long stopRequestVersion = _stopRequestVersion;
+            _jogDirectionSent = false;
+            _jogMotionSeen = false;
+            _jogPeakSpeed = 0;
+            _jogStartPosition = feedback.ActualPosition.Value;
+            long resultVersion = ++_resultVersion;
             OperationJournal.Record("手动控制",
                 $"请求轴 {axis.AxisNumber} {(positive ? "正向" : "负向")}点动，速度 {jogSpeedInput.Value:0.0}");
             try
@@ -551,22 +591,28 @@ namespace Page_switching
                     true,
                     decimal.ToDouble(jogSpeedInput.Value),
                     request.Token);
-                if (!request.IsCancellationRequested && CanUpdateCommandStatus(stopRequestVersion))
-                {
-                    ShowCommandResult($"轴 {axis.AxisNumber} {(positive ? "正向" : "负向")}点动请求已发送");
-                }
+                if (request.IsCancellationRequested) return;
+                _jogDirectionSent = true;
+                ReportCommandResult(resultVersion,
+                    $"轴 {axis.AxisNumber} {(positive ? "正向" : "负向")}点动请求已发送，等待运动反馈");
             }
             catch (OperationCanceledException)
             {
-                // 松手可能发生在读取速度上限期间，清方向由 StopActiveJogAsync 负责。
+                // 松手取消的结果由清方向流程统一记录。其他取消不能假定方向已清除。
+                if (!request.IsCancellationRequested)
+                    ReportCommandResult(resultVersion, $"轴 {axis.AxisNumber} 点动启动已取消，执行结果未确认");
             }
             catch (Exception ex)
             {
-                if (!request.IsCancellationRequested && CanUpdateCommandStatus(stopRequestVersion))
+                if (request.IsCancellationRequested)
+                {
+                    OperationJournal.Record("手动控制", $"轴 {axis.AxisNumber} 点动释放后收到启动异常：" + ex.Message);
+                }
+                else
                 {
                     _jogStartFailed = true;
                     _nextJogLimitRead = 0;
-                    ShowCommandResult($"轴 {axis.AxisNumber} 点动失败：" + ex.Message);
+                    ReportCommandResult(resultVersion, $"轴 {axis.AxisNumber} 点动失败：" + ex.Message);
                 }
             }
             finally
@@ -607,10 +653,12 @@ namespace Page_switching
         {
             bool positive = _jogPositive;
             bool startFailed = _jogStartFailed;
-            long stopRequestVersion = _stopRequestVersion;
+            long resultVersion = _resultVersion;
+            bool releasedEarly = !_jogDirectionSent && !startFailed;
             _pendingJogStart?.Cancel();
             _jogActive = false;
-            _jogStopStatus = $"轴 {axis.AxisNumber} 正在清除点动方向";
+            string direction = positive ? "正向" : "负向";
+            _jogStopStatus = $"轴 {axis.AxisNumber} 正在清除{direction}点动方向";
             OperationJournal.Record("手动控制", _jogStopStatus);
             UpdateSelectedAxisDetails();
             string result;
@@ -623,10 +671,16 @@ namespace Page_switching
                     _jogStopStatus = $"轴 {axis.AxisNumber} 等待 PLC 确认停稳";
                     UpdateSelectedAxisDetails();
                 }
-                await _axisService.WaitForJogStoppedAsync(axis.AxisNumber, positive, token);
+                double? position = await _axisService.WaitForJogStoppedAsync(axis.AxisNumber, positive, token);
                 _jogAxis = null;
                 _jogStopStatus = null;
-                result = $"PLC 已确认轴 {axis.AxisNumber} 停稳";
+                // 未采到速度不能推断没有运动。短点动还可以比较按下和停稳时的反馈位置。
+                string detail = DescribeJogFeedback(position);
+                if (releasedEarly) detail = "启动确认前已释放，" + detail;
+                if (startFailed) detail = "启动失败，" + detail;
+                string summary = $"轴 {axis.AxisNumber} {direction}点动，{detail}";
+                if (!IsDisposed) lastJogLabel.Text = "最近点动：" + summary;
+                result = $"{summary}，方向已清除，PLC 已确认停稳";
             }
             catch (Exception ex)
             {
@@ -637,51 +691,81 @@ namespace Page_switching
 
             if (!IsDisposed) UpdateSelectedAxisDetails();
             // 确认成功不覆盖点动启动失败的原始原因，也不盖掉后来发出的显式停止结果。
-            bool can_update_status = CanUpdateCommandStatus(stopRequestVersion) && _stopRequestsInProgress == 0;
+            bool can_update_status = CanUpdateCommandStatus(resultVersion) && _stopRequestsInProgress == 0;
             bool should_keep_start_error = startFailed && _jogStopStatus is null;
             if (can_update_status && !should_keep_start_error)
             {
-                ShowCommandResult(result);
+                helperLabel.Text = _jogStopStatus is null
+                    ? $"轴 {axis.AxisNumber} {direction}点动方向已清除，PLC 已确认停稳"
+                    : result;
             }
-            else
-            {
-                OperationJournal.Record("手动控制", result);
-            }
+            OperationJournal.Record("手动控制", result);
+        }
+
+        private string DescribeJogFeedback(double? position)
+        {
+            string detail = _jogMotionSeen ? "已采到运动反馈" : "未采到运动反馈";
+            if (position.HasValue && position.Value != _jogStartPosition)
+                detail = $"位置变化 {position.Value - _jogStartPosition:+0.######;-0.######;0}";
+            if (_jogPeakSpeed != 0)
+                detail += $"，采样峰速 {_jogPeakSpeed:+0.###;-0.###;0}";
+            return detail;
         }
 
         // 显示命令提交结果，再刷新 PLC 实际状态；提交成功不等于动作已经完成。
         private async Task RunCommandAsync(
             AntdUI.Button button,
             Func<CancellationToken, Task> action,
-            string operation)
+            string operation,
+            Axis? enableAxis = null,
+            bool enabled = false)
         {
-            if (_commandInProgress || _stopRequestsInProgress > 0 || IsDisposed)
+            if (IsDisposed) return;
+            if (_commandInProgress || _stopRequestsInProgress > 0)
             {
+                OperationJournal.Record("手动控制", operation + "未发送，其他命令正在处理");
                 return;
             }
 
+            if (enableAxis is not null)
+            {
+                int index = enableAxis.AxisNumber - 1;
+                var pending = _pendingEnableFeedback[index];
+                // 重复点击不重发。反向请求可以立即提交，只取消原来的反馈等待。
+                if (pending is not null && !pending.IsCancellationRequested && _expectedEnabled[index] == enabled)
+                    return;
+                pending?.Cancel();
+            }
+            else if (button == enableAllButton || button == disableAllButton)
+            {
+                foreach (var pending in _pendingEnableFeedback) pending?.Cancel();
+            }
+
             _commandInProgress = true;
-            var stopRequestVersion = _stopRequestVersion;
+            long resultVersion = ++_resultVersion;
             button.Loading = true;
             UpdateConnectionState();
             OperationJournal.Record("手动控制", "请求" + operation);
             try
             {
                 await action(_lifetimeCancellation.Token);
-                ReportCommandResult(stopRequestVersion, operation + "请求已发送，请查看实际反馈");
-                if (CanUpdateCommandStatus(stopRequestVersion))
+                if (enableAxis is null)
                 {
-                    await RefreshValuesAsync();
+                    ReportCommandResult(resultVersion, operation + "请求已发送，请查看实际反馈");
+                    if (CanUpdateCommandStatus(resultVersion)) await RefreshValuesAsync();
+                    return;
                 }
             }
             catch (OperationCanceledException)
             {
-                ReportCommandResult(stopRequestVersion, operation + "已取消，执行结果未确认");
+                ReportCommandResult(resultVersion, operation + "已取消，执行结果未确认");
+                return;
             }
             catch (Exception ex)
             {
                 AdsDiagnostics.RecordException("手动命令", ex);
-                ReportCommandResult(stopRequestVersion, operation + "操作失败：" + ex.Message);
+                ReportCommandResult(resultVersion, operation + "操作失败：" + ex.Message);
+                return;
             }
             finally
             {
@@ -691,6 +775,39 @@ namespace Page_switching
                     button.Loading = false;
                     UpdateConnectionState();
                 }
+            }
+
+            // 这里只剩单轴使能或撤使能。等待期间不占用命令入口，停车仍然优先。
+            if (IsDisposed) return;
+            await ConfirmEnableAsync(enableAxis.AxisNumber, enabled, operation, resultVersion);
+            if (CanUpdateCommandStatus(resultVersion)) await RefreshValuesAsync();
+        }
+
+        private async Task ConfirmEnableAsync(int axisNumber, bool enabled, string operation, long version)
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
+            int index = axisNumber - 1;
+            _pendingEnableFeedback[index] = wait;
+            _expectedEnabled[index] = enabled;
+            ReportCommandResult(version, operation + "请求已发送，等待 PLC 反馈");
+            try
+            {
+                await _axisService.WaitForEnabledFeedbackAsync(axisNumber, enabled, wait.Token);
+                wait.Token.ThrowIfCancellationRequested();
+                ReportCommandResult(version, "PLC 已确认" + operation);
+            }
+            catch (OperationCanceledException) when (wait.IsCancellationRequested)
+            {
+                OperationJournal.Record("手动控制", operation + "反馈等待已取消，结果未确认");
+            }
+            catch (Exception ex)
+            {
+                AdsDiagnostics.RecordException(operation + "反馈", ex);
+                ReportCommandResult(version, operation + "未确认：" + AdsDiagnostics.DescribeException(ex));
+            }
+            finally
+            {
+                if (ReferenceEquals(_pendingEnableFeedback[index], wait)) _pendingEnableFeedback[index] = null;
             }
         }
 
@@ -707,9 +824,9 @@ namespace Page_switching
             _stopRequestsInProgress++;
             bool stopsJog = _jogAxis is not null && (axis is null || ReferenceEquals(_jogAxis, axis));
             if (stopsJog) _pendingJogStart?.Cancel();
-            // 每次停止先递增序号，再保存本次序号，避免旧任务覆盖新的停止结果。
-            _stopRequestVersion++;
-            long stopRequestVersion = _stopRequestVersion;
+            // 让旧任务只写日志，不能覆盖新的停止结果。
+            _resultVersion++;
+            long resultVersion = _resultVersion;
             UpdateConnectionState();
             string target = axis is null ? "全部轴" : $"轴 {axis.AxisNumber} ";
             ShowCommandResult($"已请求{target}停止，正在发送命令……");
@@ -722,23 +839,23 @@ namespace Page_switching
                 Task jogStop = stopsJog ? ConfirmJogStopAsync() : Task.CompletedTask;
                 await request;
                 commandSent = true;
-                ReportCommandResult(stopRequestVersion, $"{target}停止命令已发送，等待 PLC 确认停稳");
+                ReportCommandResult(resultVersion, $"{target}停止命令已发送，等待 PLC 确认停稳");
                 await _axisService.WaitForStopFeedbackAsync(axis?.AxisNumber, token);
                 await jogStop;
                 string result = stopsJog && _jogStopStatus is not null
                     ? $"{target}已停稳，点动清除未确认，请检查操作日志"
                     : $"PLC 已确认{target}停稳";
-                ReportCommandResult(stopRequestVersion, result);
+                ReportCommandResult(resultVersion, result);
             }
             catch (OperationCanceledException)
             {
-                ReportCommandResult(stopRequestVersion, $"{target}停车操作已取消，停稳未确认");
+                ReportCommandResult(resultVersion, $"{target}停车操作已取消，停稳未确认");
             }
             catch (Exception ex)
             {
                 AdsDiagnostics.RecordException("手动停止", ex);
                 string stage = commandSent ? "停稳未确认" : "停止命令发送失败";
-                ReportCommandResult(stopRequestVersion, $"{target}{stage}：{ex.Message}");
+                ReportCommandResult(resultVersion, $"{target}{stage}：{ex.Message}");
             }
             finally
             {
@@ -749,7 +866,7 @@ namespace Page_switching
                 }
             }
 
-            if (commandSent && CanUpdateCommandStatus(stopRequestVersion))
+            if (commandSent && CanUpdateCommandStatus(resultVersion))
             {
                 await RefreshValuesAsync();
             }
@@ -772,8 +889,8 @@ namespace Page_switching
         }
 
         // 停止请求之后完成的旧命令、点动或刷新，不能覆盖最新停止提示。
-        private bool CanUpdateCommandStatus(long stopRequestVersion) =>
-            !IsDisposed && stopRequestVersion == _stopRequestVersion;
+        private bool CanUpdateCommandStatus(long resultVersion) =>
+            !IsDisposed && resultVersion == _resultVersion;
 
         // 下拉框只负责选择对象，单轴命令不再反复传入轴号。
         private Axis SelectedAxis

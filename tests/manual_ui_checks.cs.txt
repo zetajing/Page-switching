@@ -57,6 +57,8 @@ internal static class Program
         axis1Feedback.IsHomed = false;
         axis1Feedback.IsEnabled = false;
         Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(Field<AntdUI.Label>(page, "axis1EnabledLamp").Text == "○ 未使能",
+            "明确区分未使能和反馈不可用。");
         Check(homed.Text == "○ 已回原" && !Field<AntdUI.Button>(page, "jogPositiveButton").Enabled,
             "未使能时不能点动。");
         Pump((Task)Invoke(page, "StartJogAsync", true)!);
@@ -96,6 +98,7 @@ internal static class Program
             && Field<AntdUI.Label>(page, "selectedSpeedLabel").Text == "--"
             && Field<AntdUI.Label>(page, "axis1OriginLamp").Text?.EndsWith("--") == true,
             "ADS 读取中断时及时清除过期数据，不追加新的通讯请求。");
+        Check(Field<AntdUI.Label>(page, "axis1EnabledLamp").Text?.EndsWith("--") == true, "反馈过期不能显示未使能。");
         Check(homed.Text?.EndsWith("--") == true && !Field<AntdUI.Button>(page, "jogPositiveButton").Enabled,
             "过期时不能沿用已回原和点动许可。");
         axis1Feedback.FeedbackValidUntilTick = null;
@@ -118,6 +121,48 @@ internal static class Program
             "复位日志需要保留轴号和发送结果。");
         statusSelector.SelectedIndex = 0;
         Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        var helper = Field<AntdUI.Label>(page, "helperLabel");
+        var enableWait = Pending();
+        service.EnableFeedback = enableWait.Task;
+        buttons["enableSelectedButton"].PerformClick();
+        Check(service.LastEnableWait == (1, true) && helper.Text?.Contains("等待 PLC 反馈") == true,
+            "发送成功不代表闭环确认。");
+        int beforeRepeat = service.CommandCalls;
+        buttons["enableSelectedButton"].PerformClick();
+        Check(service.CommandCalls == beforeRepeat, "同轴等待期间不能重复写使能命令。");
+        statusSelector.SelectedIndex = 1;
+        enableWait.SetResult();
+        PumpUntil(() => helper.Text == "PLC 已确认轴 1 使能");
+        statusSelector.SelectedIndex = 0;
+        var independent = Pending();
+        service.EnableFeedback = independent.Task;
+        int startEntry = OperationJournal.Entries.Count;
+        buttons["enableSelectedButton"].PerformClick();
+        statusSelector.SelectedIndex = 1;
+        service.EnableFeedback = Task.CompletedTask;
+        buttons["disableSelectedButton"].PerformClick();
+        independent.SetResult();
+        PumpUntil(() => OperationJournal.Entries.Skip(startEntry).Any(entry => entry.Contains("PLC 已确认轴 1 使能")));
+        Check(helper.Text == "PLC 已确认轴 2 撤使能", "不同轴独立确认，旧轴返回只记日志。");
+        statusSelector.SelectedIndex = 0;
+        var waiting = Pending();
+        service.EnableFeedback = waiting.Task;
+        buttons["enableSelectedButton"].PerformClick();
+        service.EnableFeedback = Task.CompletedTask;
+        buttons["disableSelectedButton"].PerformClick();
+        waiting.SetResult();
+        Application.DoEvents();
+        Check(service.LastEnableWait == (1, false) && helper.Text == "PLC 已确认轴 1 撤使能",
+            "撤使能不需要等之前的确认，迟到的使能结果不能覆盖新提示。");
+        int beforeTimeout = service.CommandCalls;
+        service.EnableFeedback = Task.FromException(new TimeoutException("模拟超时"));
+        buttons["enableSelectedButton"].PerformClick();
+        Check(service.CommandCalls == beforeTimeout + 1 && helper.Text?.Contains("轴 1 使能未确认") == true,
+            "确认超时不重发命令。");
+        service.EnableFeedback = Task.CompletedTask;
+        buttons["enableSelectedButton"].PerformClick();
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(Field<AntdUI.Label>(page, "axis1EnabledLamp").Text == "● 已使能", "显示实际使能状态。");
         var changes = names.ToDictionary(name => name, _ => 0);
         foreach (var pair in buttons)
         {
@@ -229,6 +274,7 @@ internal static class Program
         Pump((Task)Invoke(page, "StartJogAsync", true)!);
         Check(service.JogStarts == 1 && Field<bool>(page, "_jogActive"), "空闲时应允许按下点动。");
         Check(service.LastJogSpeed == 20, "轴 1 按照页面显示的速度点动。");
+        axis1Feedback.ActualPosition = 0.018429;
         selector.SelectedIndex = 1;
         Check(!buttons["jogPositiveButton"].Enabled && !buttons["jogNegativeButton"].Enabled,
             "轴 2 未读到上限时，两方向点动都不可用。");
@@ -252,7 +298,8 @@ internal static class Program
         PumpUntil(() => Field<Axis?>(page, "_jogAxis") is null);
         Pump((Task)Invoke(page, "RefreshValuesAsync")!);
         PumpUntil(() => buttons["jogPositiveButton"].Enabled);
-        Check(Field<AntdUI.Label>(page, "helperLabel").Text == "PLC 已确认轴 1 停稳",
+        Check(helper.Text?.Contains("轴 1 正向点动") == true && helper.Text.Contains("已确认停稳")
+            && Field<AntdUI.Label>(page, "lastJogLabel").Text?.Contains("+0.018429") == true,
             "当前选中轴 2 时仍应报告轴 1 停稳。");
         service.JogStopConfirmations.Remove((1, true));
         axis2Feedback.IsMoving = null;
@@ -261,7 +308,23 @@ internal static class Program
         Pump((Task)Invoke(page, "StartJogAsync", false)!);
         Check(service.LastJogAxis == 2 && service.LastJogSpeed == 2 && service.JogStarts == 2,
             "轴 2 以实际显示的新速度点动。");
+        axis2Feedback.Speed = -0.48;
+        axis2Feedback.IsMoving = true;
+        axis2Feedback.ActualPosition = -0.018429;
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        Check(Field<AntdUI.Label>(page, "selectedSpeedLabel").Text == "-0.48"
+            && OperationJournal.Entries.Count(entry => entry.Contains("轴 2 已检测到运动")) == 1,
+            "显示带方向的速度，连续采到运动只记一次。");
+        SaveImage(form, "manual-moving.png");
+        axis2Feedback.Speed = 0;
+        axis2Feedback.IsMoving = false;
         Pump((Task)Invoke(page, "StopActiveJogAsync")!);
+        Pump((Task)Invoke(page, "RefreshValuesAsync")!);
+        string summary = Field<AntdUI.Label>(page, "lastJogLabel").Text ?? "";
+        Check(summary.Contains("轴 2 负向") && summary.Contains("-0.018429") && summary.Contains("-0.48"),
+            "松手保留本次反馈变化和采样峰速。");
+        SaveImage(form, "manual-released.png");
 
         // 低于输入框最小值的上限只禁止点动，停止、回原和复位继续遵循原有权限。
         selector.SelectedIndex = 2;
@@ -294,7 +357,9 @@ internal static class Program
         Check(service.JogStops == 3 && service.LastJogAxis == 1, "等待限速校验时松手也要清原轴。");
         pendingStart.SetResult();
         Pump(lateStart);
-        Check(service.JogStarts == 2 && Field<AntdUI.Label>(page, "helperLabel").Text == "PLC 已确认轴 1 停稳",
+        var lastJog = Field<AntdUI.Label>(page, "lastJogLabel");
+        Check(service.JogStarts == 2 && lastJog.Text?.Contains("启动确认前已释放") == true
+            && lastJog.Text.Contains("未采到运动反馈") && helper.Text?.Contains("已确认停稳") == true,
             "松手后迟到的校验不能重新发方向或覆盖停止提示。");
         // 拒绝启动的原始原因应留在页面。松手仍清方向，避免掩盖现场排查需要的原因。
         service.JogStartLimitRead = Task.FromException(new InvalidOperationException("轴 1 点动上限已降低"));
@@ -615,12 +680,21 @@ namespace Page_switching
             LastSelectedStopAxis = axisNumber;
             return SelectedStopTask;
         }
-        public Task WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken token)
+        public Task EnableFeedback { get; set; } = Task.CompletedTask;
+        public (int Axis, bool Enabled) LastEnableWait { get; private set; }
+        public Task WaitForEnabledFeedbackAsync(int axisNumber, bool enabled, CancellationToken token)
+        {
+            LastEnableWait = (axisNumber, enabled);
+            return EnableFeedback.WaitAsync(token);
+        }
+
+        public async Task<double?> WaitForJogStoppedAsync(int axisNumber, bool positive, CancellationToken token)
         {
             JogConfirmationCalls++;
             LastJogConfirmation = (axisNumber, positive);
-            return JogStopConfirmations.TryGetValue(LastJogConfirmation, out var confirmation)
-                ? confirmation.WaitAsync(token) : Task.CompletedTask;
+            if (JogStopConfirmations.TryGetValue(LastJogConfirmation, out var confirmation))
+                await confirmation.WaitAsync(token);
+            return GetAxis(axisNumber).Snapshot.ActualPosition;
         }
         internal async Task JogAsync(int axisNumber, bool positive, bool start, double speed, CancellationToken token)
         {

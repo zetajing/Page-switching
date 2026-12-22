@@ -118,6 +118,17 @@ internal static class Program
             Check(entries.Count == 3 && entries[^1].EndsWith("[数据管理] 隐藏页结果"), "隐藏页结果保留原页面归属");
             untrackedLabel.Text = "新标题";
             Check(entries.Count == 3, "普通标题变化不产生结果日志");
+            // 只给没有运动处理器的测试按钮注册主窗体日志，绝不调用真实轴命令。
+            using var manual = (UserControl)Create("Manual");
+            using var manualButton = (Control)Activator.CreateInstance(controls.GetType("AntdUI.Button")!)!;
+            manualButton.Name = "enableSelectedButton";
+            manualButton.Text = "使能";
+            int beforeManual = entries.Count;
+            app.GetType("Page_switching.Mainpage")!.GetMethod("RegisterControlLogging", StaticMembers)!
+                .Invoke(null, new object[] { manual, "手动控制", manualButton });
+            Call(manualButton, "OnClick", EventArgs.Empty);
+            Check(entries.Count == beforeManual, "手动页已具名记录命令，不追加无轴号的点击日志。");
+
             string saved = string.Join("\n", Directory.GetFiles(logDirectory, "*.log").Select(File.ReadAllText));
             Check(saved.Contains("[数据管理] 隐藏页结果") && !saved.Contains("写入日志失败"), "日志实际写入临时目录");
         }
