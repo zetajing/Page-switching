@@ -442,111 +442,220 @@ namespace Page_switching
             }
         }
 
-        // 点击后将四根轴的使能变量全部写为 true。
-        // ADS 写入成功只代表请求已提交，实际使能状态以各轴 PLC 反馈为准。
         private async void EnableAllButton_Click(object? sender, EventArgs e)
         {
-            await RunCommandAsync(
-                enableAllButton, _axisService.EnableAllAsync, "全部轴使能");
+            const string OPERATION = "全部轴使能";
+            if (!CanStartCommand(OPERATION)) return;
+
+            long version = BeginCommand(enableAllButton, OPERATION);
+            try
+            {
+                await _axisService.EnableAllAsync(_lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, OPERATION);
+            }
+            catch (Exception ex)
+            {
+                ReportCommandError(version, OPERATION, ex);
+            }
+            finally
+            {
+                EndCommand(enableAllButton);
+            }
         }
 
-        // 点击后将四根轴的使能变量全部写为 false。
         private async void DisableAllButton_Click(object? sender, EventArgs e)
         {
-            await RunCommandAsync(
-                disableAllButton, _axisService.DisableAllAsync, "全部轴取消使能");
+            const string OPERATION = "全部轴取消使能";
+            if (!CanStartCommand(OPERATION)) return;
+
+            long version = BeginCommand(disableAllButton, OPERATION);
+            try
+            {
+                await _axisService.DisableAllAsync(_lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, OPERATION);
+            }
+            catch (Exception ex)
+            {
+                ReportCommandError(version, OPERATION, ex);
+            }
+            finally
+            {
+                EndCommand(disableAllButton);
+            }
         }
 
-        // 点击后触发四根轴的报警复位变量。
         private async void ResetAlarmButton_Click(object? sender, EventArgs e)
         {
-            await RunCommandAsync(
-                resetAlarmButton, _axisService.ResetAlarmsAsync, "全部轴报警复位");
+            const string OPERATION = "全部轴报警复位";
+            if (!CanStartCommand(OPERATION)) return;
+
+            long version = BeginCommand(resetAlarmButton, OPERATION);
+            try
+            {
+                await _axisService.ResetAlarmsAsync(_lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, OPERATION);
+            }
+            catch (Exception ex)
+            {
+                ReportCommandError(version, OPERATION, ex);
+            }
+            finally
+            {
+                EndCommand(resetAlarmButton);
+            }
         }
 
-        // 点击后触发四根轴的回零变量。
         private async void HomeAllButton_Click(object? sender, EventArgs e)
         {
-            await RunCommandAsync(
-                homeAllButton, HomeAllWithOffsetsAsync, "全部轴回零");
-        }
+            const string OPERATION = "全部轴回零";
+            if (!CanStartCommand(OPERATION)) return;
 
-        private Task HomeAllWithOffsetsAsync(CancellationToken token)
-        {
-            // 在 RunCommandAsync 受理命令后读取配置，读取失败也由页面统一提示。
-            var axes = _axisService.Axes;
-            double[] home_offsets = new double[axes.Count];
-            for (int i = 0; i < axes.Count; i++)
+            long version = BeginCommand(homeAllButton, OPERATION);
+            try
             {
-                int axis_number = axes[i].AxisNumber;
-                home_offsets[i] = AppSettings.ReadAxisHomeOffset(axis_number);
+                // 命令受理后，按轴列表的顺序读取各轴已保存的偏移。
+                var axes = _axisService.Axes;
+                double[] home_offsets = new double[axes.Count];
+                for (int i = 0; i < axes.Count; i++)
+                {
+                    home_offsets[i] = AppSettings.ReadAxisHomeOffset(axes[i].AxisNumber);
+                }
+
+                await _axisService.HomeAllAsync(home_offsets, _lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, OPERATION);
             }
-
-            return _axisService.HomeAllAsync(home_offsets, token);
-        }
-
-        // 点击后触发四根轴的停止变量。
-        private async void StopAllButton_Click(object? sender, EventArgs e)
-        {
-            await RunStopCommandAsync(null, _axisService.StopAllAsync);
-        }
-
-        // 点击时固定轴对象。即使等待期间切换了选轴，命令和日志仍属于原轴。
-        private async void EnableSelectedButton_Click(object? sender, EventArgs e)
-        {
-            Axis axis = SelectedAxis;
-            await RunCommandAsync(enableSelectedButton, axis.EnableAsync, $"轴 {axis.AxisNumber} 使能",
-                enableAxis: axis, enabled: true);
-        }
-
-        private async void DisableSelectedButton_Click(object? sender, EventArgs e)
-        {
-            Axis axis = SelectedAxis;
-            await RunCommandAsync(disableSelectedButton, axis.DisableAsync, $"轴 {axis.AxisNumber} 撤使能",
-                enableAxis: axis, enabled: false);
+            catch (Exception ex)
+            {
+                ReportCommandError(version, OPERATION, ex);
+            }
+            finally
+            {
+                EndCommand(homeAllButton);
+            }
         }
 
         private async void ResetSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
-            await RunCommandAsync(resetSelectedButton, axis.ResetAlarmAsync, $"轴 {axis.AxisNumber} 报警复位");
+            string operation = $"轴 {axis.AxisNumber} 报警复位";
+            if (!CanStartCommand(operation)) return;
+
+            long version = BeginCommand(resetSelectedButton, operation);
+            try
+            {
+                await axis.ResetAlarmAsync(_lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, operation);
+            }
+            catch (Exception ex)
+            {
+                ReportCommandError(version, operation, ex);
+            }
+            finally
+            {
+                EndCommand(resetSelectedButton);
+            }
         }
 
-        // 点击后触发当前所选轴的回零变量。
         private async void HomeSelectedButton_Click(object? sender, EventArgs e)
         {
             Axis axis = SelectedAxis;
+            string operation = $"轴 {axis.AxisNumber} 回零";
+            if (!CanStartCommand(operation)) return;
 
-            // 固定点击时的轴，命令执行时仍读取这根轴的偏移。
-            Task HomeSelectedAxisAsync(CancellationToken token)
+            long version = BeginCommand(homeSelectedButton, operation);
+            try
             {
                 double home_offset = AppSettings.ReadAxisHomeOffset(axis.AxisNumber);
-                return axis.HomeAsync(home_offset, token);
+                await axis.HomeAsync(home_offset, _lifetimeCancellation.Token);
+                await ReportSentAndRefreshAsync(version, operation);
             }
-
-            await RunCommandAsync(
-                homeSelectedButton, HomeSelectedAxisAsync, $"轴 {axis.AxisNumber} 回零");
+            catch (Exception ex)
+            {
+                ReportCommandError(version, operation, ex);
+            }
+            finally
+            {
+                EndCommand(homeSelectedButton);
+            }
         }
 
-        // 点击后触发当前所选轴的停止变量。
+        private async void EnableSelectedButton_Click(object? sender, EventArgs e)
+        {
+            await SetSelectedAxisEnabledAsync(enabled: true);
+        }
+
+        private async void DisableSelectedButton_Click(object? sender, EventArgs e)
+        {
+            await SetSelectedAxisEnabledAsync(enabled: false);
+        }
+
+        private async Task SetSelectedAxisEnabledAsync(bool enabled)
+        {
+            // 固定点击时的轴，等待期间切换选轴不影响本次命令和反馈。
+            Axis axis = SelectedAxis;
+            string operation = enabled ? $"轴 {axis.AxisNumber} 使能" : $"轴 {axis.AxisNumber} 撤使能";
+            if (!CanStartCommand(operation)) return;
+
+            // 同轴同方向的请求不重发。反向操作只取消上次反馈等待。
+            int index = axis.AxisNumber - 1;
+            var pending = _pendingEnableFeedback[index];
+            if (pending is not null && !pending.IsCancellationRequested && _expectedEnabled[index] == enabled)
+            {
+                return;
+            }
+            pending?.Cancel();
+
+            var button = enabled ? enableSelectedButton : disableSelectedButton;
+            long version = BeginCommand(button, operation);
+            try
+            {
+                if (enabled)
+                {
+                    await axis.EnableAsync(_lifetimeCancellation.Token);
+                }
+                else
+                {
+                    await axis.DisableAsync(_lifetimeCancellation.Token);
+                }
+            }
+            catch (Exception ex)
+            {
+                ReportCommandError(version, operation, ex);
+                return;
+            }
+            finally
+            {
+                EndCommand(button);
+            }
+
+            // 先释放命令入口，再等 PLC 确认，允许其他轴操作或本轴反向请求。
+            if (IsDisposed) return;
+            await ConfirmEnableAsync(axis.AxisNumber, enabled, operation, version);
+            if (CanUpdateCommandStatus(version)) await RefreshValuesAsync();
+        }
+
+        private async void StopAllButton_Click(object? sender, EventArgs e)
+        {
+            await RunStopCommandAsync(null);
+        }
+
         private async void StopSelectedButton_Click(object? sender, EventArgs e)
         {
-            Axis axis = SelectedAxis;
-            await RunStopCommandAsync(axis, axis.StopAsync);
+            await RunStopCommandAsync(SelectedAxis);
         }
 
         // 按下负向点动按钮时启动负向点动。
         private async void JogNegativeButton_MouseDown(object? sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            await StartJogAsync(false);
+            await StartJogAsync(positive: false);
         }
 
         // 按下正向点动按钮时启动正向点动。
         private async void JogPositiveButton_MouseDown(object? sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            await StartJogAsync(true);
+            await StartJogAsync(positive: true);
         }
 
         // 松开点动按钮时立即停止当前点动。
@@ -712,75 +821,60 @@ namespace Page_switching
             return detail;
         }
 
-        // 显示命令提交结果，再刷新 PLC 实际状态；提交成功不等于动作已经完成。
-        private async Task RunCommandAsync(
-            AntdUI.Button button,
-            Func<CancellationToken, Task> action,
-            string operation,
-            Axis? enableAxis = null,
-            bool enabled = false)
+        // 仅普通命令检查忙状态，停止按钮始终走独立入口。
+        private bool CanStartCommand(string operation)
         {
-            if (IsDisposed) return;
+            if (IsDisposed) return false;
             if (_commandInProgress || _stopRequestsInProgress > 0)
             {
                 OperationJournal.Record("手动控制", operation + "未发送，其他命令正在处理");
-                return;
+                return false;
             }
+            return true;
+        }
 
-            if (enableAxis is not null)
-            {
-                int index = enableAxis.AxisNumber - 1;
-                var pending = _pendingEnableFeedback[index];
-                // 重复点击不重发。反向请求可以立即提交，只取消原来的反馈等待。
-                if (pending is not null && !pending.IsCancellationRequested && _expectedEnabled[index] == enabled)
-                    return;
-                pending?.Cancel();
-            }
-            else if (button == enableAllButton || button == disableAllButton)
+        private long BeginCommand(AntdUI.Button button, string operation)
+        {
+            // 全部轴使能或撤使能会取代之前各轴的反馈等待。
+            if (button == enableAllButton || button == disableAllButton)
             {
                 foreach (var pending in _pendingEnableFeedback) pending?.Cancel();
             }
 
             _commandInProgress = true;
-            long resultVersion = ++_resultVersion;
+            long version = ++_resultVersion;
             button.Loading = true;
             UpdateConnectionState();
             OperationJournal.Record("手动控制", "请求" + operation);
-            try
+            return version;
+        }
+
+        private void EndCommand(AntdUI.Button button)
+        {
+            _commandInProgress = false;
+            if (IsDisposed) return;
+
+            button.Loading = false;
+            UpdateConnectionState();
+        }
+
+        // ADS 写入成功只表示请求已提交，实际动作以 PLC 反馈为准。
+        private async Task ReportSentAndRefreshAsync(long version, string operation)
+        {
+            ReportCommandResult(version, operation + "请求已发送，请查看实际反馈");
+            if (CanUpdateCommandStatus(version)) await RefreshValuesAsync();
+        }
+
+        private void ReportCommandError(long version, string operation, Exception ex)
+        {
+            if (ex is OperationCanceledException)
             {
-                await action(_lifetimeCancellation.Token);
-                if (enableAxis is null)
-                {
-                    ReportCommandResult(resultVersion, operation + "请求已发送，请查看实际反馈");
-                    if (CanUpdateCommandStatus(resultVersion)) await RefreshValuesAsync();
-                    return;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                ReportCommandResult(resultVersion, operation + "已取消，执行结果未确认");
+                ReportCommandResult(version, operation + "已取消，执行结果未确认");
                 return;
-            }
-            catch (Exception ex)
-            {
-                AdsDiagnostics.RecordException("手动命令", ex);
-                ReportCommandResult(resultVersion, operation + "操作失败：" + ex.Message);
-                return;
-            }
-            finally
-            {
-                _commandInProgress = false;
-                if (!IsDisposed)
-                {
-                    button.Loading = false;
-                    UpdateConnectionState();
-                }
             }
 
-            // 这里只剩单轴使能或撤使能。等待期间不占用命令入口，停车仍然优先。
-            if (IsDisposed) return;
-            await ConfirmEnableAsync(enableAxis.AxisNumber, enabled, operation, resultVersion);
-            if (CanUpdateCommandStatus(resultVersion)) await RefreshValuesAsync();
+            AdsDiagnostics.RecordException("手动命令", ex);
+            ReportCommandResult(version, operation + "操作失败：" + ex.Message);
         }
 
         private async Task ConfirmEnableAsync(int axisNumber, bool enabled, string operation, long version)
@@ -812,9 +906,7 @@ namespace Page_switching
         }
 
         // 停止不受普通命令忙状态拦截；每次请求均交给轴服务排队，允许选轴停止后追加全停。
-        private async Task RunStopCommandAsync(
-            Axis? axis,
-            Func<CancellationToken, Task> action)
+        private async Task RunStopCommandAsync(Axis? axis)
         {
             if (IsDisposed)
             {
@@ -834,7 +926,16 @@ namespace Page_switching
             try
             {
                 var token = _lifetimeCancellation.Token;
-                Task request = action(token);
+                Task request;
+                if (axis is null)
+                {
+                    request = _axisService.StopAllAsync(token);
+                }
+                else
+                {
+                    request = axis.StopAsync(token);
+                }
+
                 // 停车优先发出，不等点动清方向。两项反馈都要检查，不能互相替代。
                 Task jogStop = stopsJog ? ConfirmJogStopAsync() : Task.CompletedTask;
                 await request;

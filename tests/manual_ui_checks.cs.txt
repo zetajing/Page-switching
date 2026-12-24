@@ -530,6 +530,12 @@ internal static class Program
         Invoke(page, "HomeSelectedButton_Click", home, EventArgs.Empty);
         PumpUntil(() => !Field<bool>(page, "_commandInProgress"));
         Check(service.LastHomeOffset == -5, "本轴回零使用已保存的偏移");
+
+        var home_all = Field<AntdUI.Button>(page, "homeAllButton");
+        Invoke(page, "HomeAllButton_Click", home_all, EventArgs.Empty);
+        PumpUntil(() => !Field<bool>(page, "_commandInProgress"));
+        Check(service.LastHomeOffsets.SequenceEqual(new double[] { -5, 8, 0, 0 }),
+            "全部回零按轴顺序提交各自的偏移，未设置的轴保持零偏移。");
     }
 
     private static TaskCompletionSource Pending() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -665,8 +671,12 @@ namespace Page_switching
         public Task DisableAllAsync(CancellationToken token) => AcceptCommand();
         public Task ResetAlarmsAsync(CancellationToken token) => AcceptCommand();
         public Task HomeAllAsync(CancellationToken token) => AcceptCommand();
-        public Task HomeAllAsync(IReadOnlyList<double> home_offsets, CancellationToken token) =>
-            AcceptCommand();
+        public double[] LastHomeOffsets { get; private set; } = Array.Empty<double>();
+        public Task HomeAllAsync(IReadOnlyList<double> home_offsets, CancellationToken token)
+        {
+            LastHomeOffsets = home_offsets.ToArray();
+            return AcceptCommand();
+        }
         internal Task HomeAxisAsync(int axisNumber, double home_offset, CancellationToken token)
         {
             LastHomeOffset = home_offset;
