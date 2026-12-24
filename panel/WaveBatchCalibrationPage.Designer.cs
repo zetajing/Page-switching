@@ -155,6 +155,7 @@ namespace Page_switching.panel
             addButton.Size = new Size(110, 32);
             addButton.TabIndex = 1;
             addButton.Text = "添加水位点";
+            addButton.Click += AddButton_Click;
             //
             // readButton
             //
@@ -163,6 +164,7 @@ namespace Page_switching.panel
             readButton.Size = new Size(130, 32);
             readButton.TabIndex = 2;
             readButton.Text = "读取最近原始值";
+            readButton.Click += ReadButton_Click;
             //
             // removeButton
             //
@@ -171,6 +173,7 @@ namespace Page_switching.panel
             removeButton.Size = new Size(110, 32);
             removeButton.TabIndex = 3;
             removeButton.Text = "删除所选点";
+            removeButton.Click += RemoveButton_Click;
             //
             // saveButton
             //
@@ -182,6 +185,7 @@ namespace Page_switching.panel
             saveButton.Size = new Size(130, 32);
             saveButton.TabIndex = 4;
             saveButton.Text = "计算并批量保存";
+            saveButton.Click += SaveButton_Click;
             //
             // points
             //

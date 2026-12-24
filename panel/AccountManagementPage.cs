@@ -109,8 +109,21 @@ public partial class AccountManagementPage : UserControl
         UserRole role = roleComboBox.SelectedIndex == ADMINISTRATOR_INDEX
             ? UserRole.Administrator
             : UserRole.Operator;
-        await RunActionAsync(() => _loginService.AddUser(_currentUser!, name, password, role),
-            "新增账号：" + name);
+
+        if (!TryBeginAccountChange()) return;
+        try
+        {
+            await Task.Run(() => _loginService.AddUser(_currentUser!, name, password, role));
+            RefreshAfterAccountChange("新增账号：" + name);
+        }
+        catch (Exception ex) when (IsAccountError(ex))
+        {
+            ReportAccountError(ex);
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) SetBusy(false);
+        }
     }
 
     private async void ResetButton_Click(object? sender, EventArgs e)
@@ -121,8 +134,21 @@ public partial class AccountManagementPage : UserControl
             return;
         }
         string password = passwordInput.Text;
-        await RunActionAsync(() => _loginService.ResetPassword(_currentUser!, name, password),
-            "已重置密码：" + name);
+
+        if (!TryBeginAccountChange()) return;
+        try
+        {
+            await Task.Run(() => _loginService.ResetPassword(_currentUser!, name, password));
+            RefreshAfterAccountChange("已重置密码：" + name);
+        }
+        catch (Exception ex) when (IsAccountError(ex))
+        {
+            ReportAccountError(ex);
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) SetBusy(false);
+        }
     }
 
     private async void DeleteButton_Click(object? sender, EventArgs e)
@@ -140,7 +166,20 @@ public partial class AccountManagementPage : UserControl
             return;
         }
 
-        await RunActionAsync(() => _loginService.DeleteUser(_currentUser!, name), "删除账号：" + name);
+        if (!TryBeginAccountChange()) return;
+        try
+        {
+            await Task.Run(() => _loginService.DeleteUser(_currentUser!, name));
+            RefreshAfterAccountChange("删除账号：" + name);
+        }
+        catch (Exception ex) when (IsAccountError(ex))
+        {
+            ReportAccountError(ex);
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) SetBusy(false);
+        }
     }
 
     private bool ValidatePassword()
@@ -158,43 +197,39 @@ public partial class AccountManagementPage : UserControl
         return true;
     }
 
-    // 新增、重置和删除共用一次提交流程；服务再次校验管理员权限。
-    private async Task RunActionAsync(Action action, string successMessage)
+    // 仅管理员可以提交，一次只允许执行一个账号操作。服务仍会再次校验权限。
+    private bool TryBeginAccountChange()
     {
-        if (_busy || _currentUser?.IsAdministrator != true)
-        {
-            return;
-        }
+        if (_busy || _currentUser?.IsAdministrator != true) return false;
+
         SetBusy(true);
-        try
+        return true;
+    }
+
+    private void RefreshAfterAccountChange(string message)
+    {
+        if (IsDisposed || Disposing) return;
+
+        passwordInput.Clear();
+        confirmPasswordInput.Clear();
+        ReloadUsers();
+        messageLabel.Text = message;
+        OperationJournal.Record("账号管理", _currentUser!.UserName + "：" + message);
+    }
+
+    private static bool IsAccountError(Exception ex)
+    {
+        return ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException
+            or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException;
+    }
+
+    private void ReportAccountError(Exception ex)
+    {
+        if (!IsDisposed && !Disposing)
         {
-            await Task.Run(action);
-            if (IsDisposed || Disposing)
-            {
-                return;
-            }
-            passwordInput.Clear();
-            confirmPasswordInput.Clear();
-            ReloadUsers();
-            messageLabel.Text = successMessage;
-            OperationJournal.Record("账号管理", _currentUser.UserName + "：" + successMessage);
+            messageLabel.Text = ex.Message;
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException
-                                   or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
-        {
-            if (!IsDisposed && !Disposing)
-            {
-                messageLabel.Text = ex.Message;
-            }
-            OperationJournal.Record("账号管理", "操作失败：" + ex.Message);
-        }
-        finally
-        {
-            if (!IsDisposed && !Disposing)
-            {
-                SetBusy(false);
-            }
-        }
+        OperationJournal.Record("账号管理", "操作失败：" + ex.Message);
     }
 
     private void SetBusy(bool busy)

@@ -15,18 +15,18 @@ namespace Page_switching.panel
             InitializeComponent();
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
             _generatorService = new WaveformGeneratorService(WaveformGeneratorOptions.FromConfiguration());
-            regularPage.GenerateRequested += GenerateRegularButton_Click;
-            regularPage.OutputBrowseRequested += BrowseRegularOutputButton_Click;
-            irregularPage.GenerateRequested += GenerateIrregularButton_Click;
-            irregularPage.OutputBrowseRequested += BrowseIrregularOutputButton_Click;
+            regularPage.GenerateRequested += RegularPage_GenerateRequested;
+            regularPage.OutputBrowseRequested += RegularPage_OutputBrowseRequested;
+            irregularPage.GenerateRequested += IrregularPage_GenerateRequested;
+            irregularPage.OutputBrowseRequested += IrregularPage_OutputBrowseRequested;
         }
 
         // 选择规则波输出文件路径。
-        private void BrowseRegularOutputButton_Click(object? sender, EventArgs e) =>
+        private void RegularPage_OutputBrowseRequested(object? sender, EventArgs e) =>
             SelectOutputPath(regularPage.regularOutputTextBox);
 
         // 选择不规则波输出文件路径。
-        private void BrowseIrregularOutputButton_Click(object? sender, EventArgs e) =>
+        private void IrregularPage_OutputBrowseRequested(object? sender, EventArgs e) =>
             SelectOutputPath(irregularPage.irregularOutputTextBox);
 
         // 打开保存对话框，并把选择的路径写入指定文本框。
@@ -54,7 +54,7 @@ namespace Page_switching.panel
         }
 
         // 校验规则波参数、调用生成程序并显示预览。
-        private async void GenerateRegularButton_Click(object? sender, EventArgs e)
+        private async void RegularPage_GenerateRequested(object? sender, EventArgs e)
         {
             if (_generationInProgress)
             {
@@ -108,7 +108,7 @@ namespace Page_switching.panel
         }
 
         // 校验不规则波参数、调用生成程序并显示预览。
-        private async void GenerateIrregularButton_Click(object? sender, EventArgs e)
+        private async void IrregularPage_GenerateRequested(object? sender, EventArgs e)
         {
             if (_generationInProgress)
             {

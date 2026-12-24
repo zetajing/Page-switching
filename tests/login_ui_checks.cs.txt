@@ -39,6 +39,64 @@ internal static class Program
         task.GetAwaiter().GetResult();
     }
 
+    static void CheckAccountButtons(UserControl manager, object service)
+    {
+        // 真实消息循环保证异步保存后的界面更新在窗体线程执行。
+        using var host = new Form { ClientSize = manager.Size, ShowInTaskbar = false, Opacity = 0 };
+        host.Controls.Add(manager);
+        Exception? failure = null;
+        host.Shown += async (_, _) =>
+        {
+            try
+            {
+                await CheckAccountChangesAsync(manager, service);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                host.Close();
+            }
+        };
+        Application.Run(host);
+        if (failure != null) throw new Exception("账号按钮回归失败", failure);
+    }
+
+    static async Task CheckAccountChangesAsync(UserControl manager, object service)
+    {
+        var grid = (DataGridView)Field(manager, "accountGrid");
+        Field(manager, "userNameInput").Text = "临时测试员";
+        foreach (string button in new[] { "addButton", "resetButton" })
+        {
+            if (button == "resetButton")
+            {
+                grid.ClearSelection();
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    if (row.Cells[0].Value?.ToString() == "临时测试员") row.Selected = true;
+                }
+            }
+
+            string password = Guid.NewGuid().ToString("N");
+            Field(manager, "passwordInput").Text = password;
+            Field(manager, "confirmPasswordInput").Text = password;
+            Call(Field(manager, button), "OnClick", EventArgs.Empty);
+            var limit = DateTime.UtcNow.AddSeconds(15);
+            while ((bool)Value(manager, "_busy"))
+            {
+                if (DateTime.UtcNow > limit) throw new TimeoutException(button + " 保存后未恢复操作");
+                await Task.Delay(10);
+            }
+            Check(grid.Rows.Count == 3 && Field(manager, "addButton").Enabled,
+                $"{button} 后账号行数 {grid.Rows.Count}，提示 {Field(manager, "messageLabel").Text}");
+            Check(Field(manager, "passwordInput").Text.Length == 0 &&
+                Field(manager, "confirmPasswordInput").Text.Length == 0, "保存后清空两次密码输入");
+            Check(Call(service, "ValidateLogin", "临时测试员", password) != null, "新增或重置后新密码有效");
+        }
+    }
+
     static void Render(Control control, string output)
     {
         if (control is not Form)
@@ -198,10 +256,18 @@ internal static class Program
                 // 单独使用临时账号库验证运行时显示事件；主窗体仍在设计上下文运行。
                 var designContext = LicenseManager.CurrentContext;
                 LicenseManager.CurrentContext = new LicenseContext();
-                try { Render(manager, Path.Combine(output, "account-management.png")); }
-                finally { LicenseManager.CurrentContext = designContext; }
-                Check(((DataGridView)Field(manager, "accountGrid")).Rows.Count == 2, "账号列表显示两种角色");
-                CheckLayout(manager, "accountGrid", "userNameInput", "passwordInput", "confirmPasswordInput", "addButton", "resetButton", "deleteButton");
+                try
+                {
+                    Render(manager, Path.Combine(output, "account-management.png"));
+                    Check(((DataGridView)Field(manager, "accountGrid")).Rows.Count == 2, "账号列表显示两种角色");
+                    CheckLayout(manager, "accountGrid", "userNameInput", "passwordInput", "confirmPasswordInput",
+                        "addButton", "resetButton", "deleteButton");
+                    CheckAccountButtons(manager, service);
+                }
+                finally
+                {
+                    LicenseManager.CurrentContext = designContext;
+                }
             }
             foreach (var entry in new[] { (User: admin, Admin: true), (User: operatorUser, Admin: false) })
             {

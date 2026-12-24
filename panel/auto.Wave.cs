@@ -60,28 +60,65 @@ public partial class Auto
         }
         if (IsDisposed || Disposing) return;
         // 确认后仍由原服务读取最新PLC反馈并检查，不能沿用弹窗前的条件直接启动。
-        await RunWaveUiAsync("开始造波（自动使能及必要回原）", () => _waveService.StartWaveAsync());
+        const string OPERATION = "开始造波（自动使能及必要回原）";
+        try
+        {
+            AddLog(OPERATION + "请求。");
+            await _waveService.StartWaveAsync();
+            AddLog(OPERATION + "：" + _waveService.WaveStatus.Stage);
+        }
+        catch (OperationCanceledException)
+        {
+            AddLog(OPERATION + "已取消；以 PLC 停止反馈为准。");
+        }
+        catch (Exception ex)
+        {
+            AddLog(OPERATION + "失败：" + ex.Message);
+        }
+        finally
+        {
+            if (!IsDisposed) UpdateWaveControls();
+        }
     }
 
     private async void StopWaveButton_Click(object? sender, EventArgs e)
     {
         if (_waveService is null || _waveStopping) return;
         _waveStopping = true;
-        try { await RunWaveUiAsync("停止造波", () => _waveService.StopWaveAsync()); }
-        finally { _waveStopping = false; if (!IsDisposed) UpdateWaveControls(); }
-    }
-
-    private async Task RunWaveUiAsync(string operation, Func<Task> action)
-    {
         try
         {
-            AddLog(operation + "请求。");
-            await action();
-            AddLog(operation + "：" + _waveService!.WaveStatus.Stage);
+            await SendWaveStopRequestAsync();
         }
-        catch (OperationCanceledException) { AddLog(operation + "已取消；以 PLC 停止反馈为准。"); }
-        catch (Exception ex) { AddLog(operation + "失败：" + ex.Message); }
-        finally { if (!IsDisposed) UpdateWaveControls(); }
+        finally
+        {
+            _waveStopping = false;
+            if (!IsDisposed) UpdateWaveControls();
+        }
+    }
+
+    // 先在停止请求仍受保护时刷新反馈，返回按钮事件后再解除防重复标志。
+    private async Task SendWaveStopRequestAsync()
+    {
+        if (_waveService is null) return;
+        const string OPERATION = "停止造波";
+        try
+        {
+            AddLog(OPERATION + "请求。");
+            await _waveService.StopWaveAsync();
+            AddLog(OPERATION + "：" + _waveService.WaveStatus.Stage);
+        }
+        catch (OperationCanceledException)
+        {
+            AddLog(OPERATION + "已取消；以 PLC 停止反馈为准。");
+        }
+        catch (Exception ex)
+        {
+            AddLog(OPERATION + "失败：" + ex.Message);
+        }
+        finally
+        {
+            if (!IsDisposed) UpdateWaveControls();
+        }
     }
 
     private void UpdateWaveControls()

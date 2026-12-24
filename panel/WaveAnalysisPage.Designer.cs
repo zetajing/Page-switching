@@ -192,6 +192,7 @@ namespace Page_switching.panel
             this.options.SetFlowBreak(this.inputPath, false);
             this.browseButton.Margin = new System.Windows.Forms.Padding(3, 3, 8, 8);
             this.browseButton.Text = "选择文件";
+            this.browseButton.Click += BrowseButton_Click;
             this.browseButton.Size = new System.Drawing.Size(125, 32);
             this.browseButton.DefaultBorderColor = System.Drawing.Color.FromArgb(203, 213, 225);
             this.browseButton.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
@@ -303,6 +304,7 @@ namespace Page_switching.panel
             this.options.Controls.Add(this.pointsInput);
             this.analyzeButton.Margin = new System.Windows.Forms.Padding(3, 3, 8, 8);
             this.analyzeButton.Text = "统计分析";
+            this.analyzeButton.Click += AnalyzeButton_Click;
             this.analyzeButton.Size = new System.Drawing.Size(125, 32);
             this.analyzeButton.DefaultBorderColor = System.Drawing.Color.FromArgb(203, 213, 225);
             this.analyzeButton.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
@@ -312,6 +314,7 @@ namespace Page_switching.panel
             this.options.Controls.Add(this.analyzeButton);
             this.exportSpectrumButton.Margin = new System.Windows.Forms.Padding(3, 3, 8, 8);
             this.exportSpectrumButton.Text = "导出频谱";
+            this.exportSpectrumButton.Click += ExportSpectrumButton_Click;
             this.exportSpectrumButton.Size = new System.Drawing.Size(125, 32);
             this.exportSpectrumButton.DefaultBorderColor = System.Drawing.Color.FromArgb(203, 213, 225);
             this.exportSpectrumButton.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
@@ -319,6 +322,7 @@ namespace Page_switching.panel
             this.options.Controls.Add(this.exportSpectrumButton);
             this.exportElementsButton.Margin = new System.Windows.Forms.Padding(3, 3, 8, 8);
             this.exportElementsButton.Text = "导出波浪要素";
+            this.exportElementsButton.Click += ExportElementsButton_Click;
             this.exportElementsButton.Size = new System.Drawing.Size(125, 32);
             this.exportElementsButton.DefaultBorderColor = System.Drawing.Color.FromArgb(203, 213, 225);
             this.exportElementsButton.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
@@ -351,6 +355,7 @@ namespace Page_switching.panel
             this.depthInput.Size = new System.Drawing.Size(78, 32);
             this.importResultsButton.Name = "importResultsButton";
             this.importResultsButton.Text = "导入旧分析结果";
+            this.importResultsButton.Click += ImportResultsButton_Click;
             this.importResultsButton.Size = new System.Drawing.Size(140, 32);
             this.importResultsButton.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
             importResultsButton.DefaultBack = System.Drawing.Color.FromArgb(248, 250, 252);

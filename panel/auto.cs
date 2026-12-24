@@ -308,7 +308,25 @@ namespace Page_switching
         private async void SendWaveButton_Click(object? sender, EventArgs e)
         {
             if (_waveSignal is null || _waveService is null) return;
-            await RunWaveUiAsync("发送造波信号", () => _waveService.UploadWaveAsync(_waveSignal));
+            const string OPERATION = "发送造波信号";
+            try
+            {
+                AddLog(OPERATION + "请求。");
+                await _waveService.UploadWaveAsync(_waveSignal);
+                AddLog(OPERATION + "：" + _waveService.WaveStatus.Stage);
+            }
+            catch (OperationCanceledException)
+            {
+                AddLog(OPERATION + "已取消；以 PLC 停止反馈为准。");
+            }
+            catch (Exception ex)
+            {
+                AddLog(OPERATION + "失败：" + ex.Message);
+            }
+            finally
+            {
+                if (!IsDisposed) UpdateWaveControls();
+            }
         }
     }
 }

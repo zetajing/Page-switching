@@ -45,6 +45,7 @@ partial class Calibration
         SuspendLayout();
         batchButton.Name = "batchButton";
         batchButton.Text = "批量标定";
+        batchButton.Click += BatchButton_Click;
         batchButton.Size = new Size(105, 34);
         batchButton.BackColor = Color.FromArgb(248, 250, 252);
             batchButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -134,6 +135,7 @@ partial class Calibration
         zeroButton.Cursor = Cursors.Hand;
         zeroButton.Size = new Size(106, 36);
         zeroButton.Text = "当前值定零";
+        zeroButton.Click += ZeroButton_Click;
         pointActions.Controls.Add(zeroButton);
         addButton.BackColor = Color.FromArgb(248, 250, 252);
             addButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -147,6 +149,7 @@ partial class Calibration
         addButton.Cursor = Cursors.Hand;
         addButton.Size = new Size(106, 36);
         addButton.Text = "添加标定点";
+        addButton.Click += AddButton_Click;
         pointActions.Controls.Add(addButton);
         removeButton.BackColor = Color.FromArgb(248, 250, 252);
             removeButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -160,6 +163,7 @@ partial class Calibration
         removeButton.Cursor = Cursors.Hand;
         removeButton.Size = new Size(106, 36);
         removeButton.Text = "删除选中点";
+        removeButton.Click += RemoveButton_Click;
         pointActions.Controls.Add(removeButton);
         fitButton.BackColor = Color.FromArgb(248, 250, 252);
             fitButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -173,6 +177,7 @@ partial class Calibration
         fitButton.Cursor = Cursors.Hand;
         fitButton.Size = new Size(100, 36);
         fitButton.Text = "计算系数";
+        fitButton.Click += FitButton_Click;
         pointActions.Controls.Add(fitButton);
         saveButton.BackColor = Color.FromArgb(29, 78, 216);
             saveButton.DefaultBack = Color.FromArgb(29, 78, 216);
@@ -185,6 +190,7 @@ partial class Calibration
         saveButton.Cursor = Cursors.Hand;
         saveButton.Size = new Size(100, 36);
         saveButton.Text = "保存标定";
+        saveButton.Click += SaveButton_Click;
         pointActions.Controls.Add(saveButton);
         importButton.BackColor = Color.FromArgb(248, 250, 252);
             importButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -198,6 +204,7 @@ partial class Calibration
         importButton.Cursor = Cursors.Hand;
         importButton.Size = new Size(100, 36);
         importButton.Text = "导入 .conf";
+        importButton.Click += ImportButton_Click;
         pointActions.Controls.Add(importButton);
         exportButton.BackColor = Color.FromArgb(248, 250, 252);
             exportButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -211,6 +218,7 @@ partial class Calibration
         exportButton.Cursor = Cursors.Hand;
         exportButton.Size = new Size(100, 36);
         exportButton.Text = "导出 .conf";
+        exportButton.Click += ExportButton_Click;
         pointActions.Controls.Add(exportButton);
 
         pointsGrid.Dock = DockStyle.Fill;

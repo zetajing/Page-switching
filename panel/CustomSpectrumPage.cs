@@ -20,21 +20,30 @@ namespace Page_switching.panel
             sideInput.SelectedIndex = 0;
             modeInput.SelectedIndex = 0;
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
-            spectrumBrowse.Click += (_, _) => Browse(false);
-            outputBrowse.Click += (_, _) => Browse(true);
-            previewButton.Click += (_, _) => Preview();
-            runButton.Click += async (_, _) => await RunAsync();
             Disposed += DisposeLifetime;
         }
 
-        private void Browse(bool save)
+        private void SpectrumBrowse_Click(object? sender, EventArgs e)
         {
-            using FileDialog dialog = save ? new SaveFileDialog { Filter = "造波信号 (*.csv)|*.csv", DefaultExt = "csv", AddExtension = true }
-                : new OpenFileDialog { Filter = "自定义波谱 (*.dat)|*.dat|所有文件 (*.*)|*.*" };
+            using var dialog = new OpenFileDialog { Filter = "自定义波谱 (*.dat)|*.dat|所有文件 (*.*)|*.*" };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            if (save) outputPath.Text = dialog.FileName;
-            else { spectrumPath.Text = dialog.FileName; Preview(); }
+
+            spectrumPath.Text = dialog.FileName;
+            Preview();
         }
+
+        private void OutputBrowse_Click(object? sender, EventArgs e)
+        {
+            using var dialog = new SaveFileDialog
+            {
+                Filter = "造波信号 (*.csv)|*.csv",
+                DefaultExt = "csv",
+                AddExtension = true
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK) outputPath.Text = dialog.FileName;
+        }
+
+        private void PreviewButton_Click(object? sender, EventArgs e) => Preview();
 
         private (double[] Frequency, double[] Density) ReadSpectrum()
         {
@@ -60,10 +69,14 @@ namespace Page_switching.panel
                 status.Text = $"已读取 {spectrum.Frequency.Length} 个频率点。";
                 OperationJournal.Record("自定义谱", spectrumPath.Text + "；" + status.Text);
             }
-            catch (Exception ex) { status.Text = "波谱读取失败：" + ex.Message; OperationJournal.Record("自定义谱", status.Text); }
+            catch (Exception ex)
+            {
+                status.Text = "波谱读取失败：" + ex.Message;
+                OperationJournal.Record("自定义谱", status.Text);
+            }
         }
 
-        private async Task RunAsync()
+        private async void RunButton_Click(object? sender, EventArgs e)
         {
             if (_busy) return;
             _busy = true;
@@ -75,11 +88,22 @@ namespace Page_switching.panel
                 var destination = Path.GetFullPath(outputPath.Text);
                 if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("输出路径不能覆盖输入谱。");
-                string N(decimal value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var prefix = new[] { N(depthInput.Value), "90", "0", "0", absorbInput.Checked ? "0.002" : N(stepInput.Value),
-                    N(countInput.Value), N(angleInput.Value), N(frequencyInput.Value), N(periodInput.Value),
-                    modeInput.SelectedIndex == 0 ? "2" : "3", N(seedInput.Value), (theoryInput.SelectedIndex + 1).ToString(),
-                    (sideInput.SelectedIndex + 1).ToString() };
+                // WP-7 按位置读取参数。沿用旧文件的固定值和顺序，小数点统一使用英文句点。
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+                var prefix = new[]
+                {
+                    depthInput.Value.ToString(culture),
+                    "90", "0", "0",
+                    absorbInput.Checked ? "0.002" : stepInput.Value.ToString(culture),
+                    countInput.Value.ToString(culture),
+                    angleInput.Value.ToString(culture),
+                    frequencyInput.Value.ToString(culture),
+                    periodInput.Value.ToString(culture),
+                    modeInput.SelectedIndex == 0 ? "2" : "3",
+                    seedInput.Value.ToString(culture),
+                    (theoryInput.SelectedIndex + 1).ToString(),
+                    (sideInput.SelectedIndex + 1).ToString()
+                };
                 status.Text = "正在调用WP-7.exe……";
                 await LegacyProgramRunner.RunAsync("WP-7.exe", "BasicParameters_user.dat", work =>
                 {
@@ -97,8 +121,16 @@ namespace Page_switching.panel
                 status.Text = $"生成完成：{result.Displacement.Length:N0}点；{destination}";
                 OperationJournal.Record("自定义谱", status.Text);
             }
-            catch (Exception ex) { if (!IsDisposed) status.Text = "生成失败：" + ex.Message; OperationJournal.Record("自定义谱", ex.Message); }
-            finally { _busy = false; if (!IsDisposed) options.Enabled = true; }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) status.Text = "生成失败：" + ex.Message;
+                OperationJournal.Record("自定义谱", ex.Message);
+            }
+            finally
+            {
+                _busy = false;
+                if (!IsDisposed) options.Enabled = true;
+            }
         }
     }
 }

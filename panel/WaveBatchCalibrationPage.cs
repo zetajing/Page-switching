@@ -24,12 +24,8 @@ namespace Page_switching.panel
             InitializeComponent();
             InitializeTables();
             _channelChecks = [channel1Check, channel2Check, channel3Check, channel4Check, channel5Check, channel6Check];
-            // 设计器只加载布局，运行时才绑定标定操作。
+            // 仅运行时记录通道选择和表格编辑日志。
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
-            addButton.Click += (_, _) => AddPoint();
-            readButton.Click += (_, _) => ReadSelectedPoint();
-            removeButton.Click += (_, _) => RemoveSelectedPoints();
-            saveButton.Click += (_, _) => Save();
             foreach (var check in _channelChecks)
                 check.CheckedChanged += (_, _) => OperationJournal.Record("批量标定",
                     check.Text + "：" + (check.Checked ? "选中" : "取消"));
@@ -53,21 +49,21 @@ namespace Page_switching.panel
             BackRequested?.Invoke(this, e);
 
         // 新行仍保留七列：共同水位加六个文件标定通道。
-        private void AddPoint()
+        private void AddButton_Click(object? sender, EventArgs e)
         {
             var row = pointsRows.Rows.Add(new object[pointsRows.Columns.Count]);
             FillRaw(row);
             OperationJournal.Record("批量标定", "添加共同水位标定点。");
         }
 
-        private void ReadSelectedPoint()
+        private void ReadButton_Click(object? sender, EventArgs e)
         {
             var row = points.SelectedsReal().OfType<DataRow>().FirstOrDefault();
             if (row is not null) FillRaw(row);
             OperationJournal.Record("批量标定", "读取最近收到的真实通道原始值。");
         }
 
-        private void RemoveSelectedPoints()
+        private void RemoveButton_Click(object? sender, EventArgs e)
         {
             // 先取出选择结果，再删除行，避免遍历过程中修改同一集合。
             var selected_rows = points.SelectedsReal().OfType<DataRow>().ToArray();
@@ -94,7 +90,7 @@ namespace Page_switching.panel
             status.Text = "已填入收到过的原始值。CH2–6协议待验证，缺少真实值的通道需手工录入；共同水位单位为mm。";
         }
 
-        private void Save()
+        private void SaveButton_Click(object? sender, EventArgs e)
         {
             try
             {

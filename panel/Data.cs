@@ -30,17 +30,14 @@ public partial class Data : UserControl
         channelPicker.Items.Add("全部");
         for (var channel = 1; channel <= 6; channel++) channelPicker.Items.Add($"CH{channel}");
         channelPicker.SelectedIndex = 0;
-        refreshButton.Click += (_, _) => RefreshSessions();
         channelPicker.SelectedIndexChanged += (_, _) => RefreshSessions();
         sessionGrid.SelectIndexChanged += (_, _) => ShowSelectedSession();
-        importButton.Click += (_, _) => ImportLegacy();
-        exportButton.Click += (_, _) => ExportSelected();
-        syncButton.Click += async (_, _) => await SyncAsync();
-        legacyExportButton.Click += async (_, _) => await ExportLegacyAsync();
-        analyzeButton.Click += (_, _) => OpenSelectedAnalysis();
         VisibleChanged += Data_VisibleChanged;
         RefreshSessions();
     }
+
+    private void RefreshButton_Click(object? sender, EventArgs e) =>
+        RefreshSessions();
 
     // 页面显示时再刷新列表，隐藏页面保持原有会话选择和采样内容。
     private void Data_VisibleChanged(object? sender, EventArgs e)
@@ -61,7 +58,7 @@ public partial class Data : UserControl
     }
 
     // 先刷新采集文件，再请求主窗体切页；失败时保留当前页面和错误提示。
-    private void OpenSelectedAnalysis()
+    private void AnalyzeButton_Click(object? sender, EventArgs e)
     {
         var manifest = SelectedManifest();
         if (manifest is null)
@@ -200,7 +197,7 @@ public partial class Data : UserControl
         preview.SetSamples(chart, interval_seconds);
     }
 
-    private void ImportLegacy()
+    private void ImportButton_Click(object? sender, EventArgs e)
     {
         if (_workspace is null) return;
         using var dialog = new OpenFileDialog
@@ -216,10 +213,13 @@ public partial class Data : UserControl
             RefreshSessions();
             status.Text = "旧采集文件已导入；旧文件没有原始计数和真实采样时间，所显示时间按文件间隔推算。";
         }
-        catch (Exception ex) { status.Text = "导入失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            status.Text = "导入失败：" + ex.Message;
+        }
     }
 
-    private void ExportSelected()
+    private void ExportButton_Click(object? sender, EventArgs e)
     {
         var manifest = SelectedManifest();
         if (manifest is null) { status.Text = "请先选择采集任务。"; return; }
@@ -258,7 +258,10 @@ public partial class Data : UserControl
             File.WriteAllText(dialog.FileName + ".session.json", json);
             status.Text = "已导出：" + dialog.FileName + "；会话信息已保存在同名.session.json。";
         }
-        catch (Exception ex) { status.Text = "导出失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            status.Text = "导出失败：" + ex.Message;
+        }
     }
 
     private static void ExportChannelCsv(string source_path, string export_path, int channel)
@@ -277,7 +280,7 @@ public partial class Data : UserControl
         }
     }
 
-    private async Task SyncAsync()
+    private async void SyncButton_Click(object? sender, EventArgs e)
     {
         if (_workspace is null)
         {
@@ -329,7 +332,7 @@ public partial class Data : UserControl
         syncButton.Enabled = is_enabled;
     }
 
-    private async Task ExportLegacyAsync()
+    private async void LegacyExportButton_Click(object? sender, EventArgs e)
     {
         var manifest = SelectedManifest();
         if (_workspace is null || manifest is null) { status.Text = "请先选择采集任务。"; return; }

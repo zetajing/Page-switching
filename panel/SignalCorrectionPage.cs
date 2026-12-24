@@ -18,13 +18,20 @@ namespace Page_switching.panel
             // 保留原来的 mm 默认单位，避免 Designer 保存省略 SelectedIndex 后误按 m 处理。
             unitInput.SelectedIndex = 0;
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
-            originalBrowse.Click += (_, _) => Select(originalPath, false);
-            measuredBrowse.Click += (_, _) => Select(measuredPath, false);
-            outputBrowse.Click += (_, _) => Select(outputPath, true);
-            runButton.Click += async (_, _) => await RunAsync();
-            previewButton.Click += (_, _) => Preview();
             Disposed += DisposeLifetime;
         }
+
+        private void OriginalBrowse_Click(object? sender, EventArgs e) =>
+            SelectSignalPath(originalPath, save: false);
+
+        private void MeasuredBrowse_Click(object? sender, EventArgs e) =>
+            SelectSignalPath(measuredPath, save: false);
+
+        private void OutputBrowse_Click(object? sender, EventArgs e) =>
+            SelectSignalPath(outputPath, save: true);
+
+        private void PreviewButton_Click(object? sender, EventArgs e) =>
+            Preview();
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -34,7 +41,7 @@ namespace Page_switching.panel
             base.OnLayout(e);
         }
 
-        private void Select(AntdUI.Input target, bool save)
+        private void SelectSignalPath(AntdUI.Input target, bool save)
         {
             using FileDialog dialog = save
                 ? new SaveFileDialog { Filter = "造波信号 (*.csv)|*.csv", DefaultExt = "csv", AddExtension = true }
@@ -42,7 +49,7 @@ namespace Page_switching.panel
             if (dialog.ShowDialog(this) == DialogResult.OK) target.Text = dialog.FileName;
         }
 
-        private async Task RunAsync()
+        private async void RunButton_Click(object? sender, EventArgs e)
         {
             if (_busy) return;
             _busy = true;
@@ -58,7 +65,9 @@ namespace Page_switching.panel
                 LegacyWaveSignal.Read(original);
                 var millimetres = unitInput.SelectedIndex == 0;
                 var series = WaveSeriesFile.Read(measured, (int)channelInput.Value, millimetres, (double)rateInput.Value);
-                if (series.Values.Length < 64 || (series.Values.Length & (series.Values.Length - 1)) != 0)
+                int sample_count = series.Values.Length;
+                bool is_power_of_two = sample_count > 0 && (sample_count & (sample_count - 1)) == 0;
+                if (sample_count < 64 || !is_power_of_two)
                     throw new InvalidOperationException("旧修正程序要求至少64点且样本数为2的幂。");
                 if ((int)pointsInput.Value % 2 == 0) throw new InvalidOperationException("光滑点数必须为奇数。");
                 var passes = passesInput.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -69,7 +78,10 @@ namespace Page_switching.panel
                     var signal = Path.Combine(work, "original.csv");
                     var capture = Path.Combine(work, "measured.txt");
                     File.Copy(original, signal);
-                    var input = new WaveSeries(series.Values.Select(x => x * (millimetres ? 1000 : 1)).ToArray(), series.Interval, 1);
+                    // 将读取后的米值还原成旧程序所选的输入单位。
+                    int scale = millimetres ? 1000 : 1;
+                    double[] values = series.Values.Select(value => value * scale).ToArray();
+                    var input = new WaveSeries(values, series.Interval, 1);
                     WaveSeriesFile.WriteLegacy(capture, [input]);
                     // 只传所选测点，重新编号为1，避免通道号与列号混用。
                     return [passes, points, "1", "1", signal, capture, Path.Combine(work, "output.csv")];
@@ -79,8 +91,16 @@ namespace Page_switching.panel
                 status.Text = "修正结果已保存：" + destination + "；原信号已保留。";
                 OperationJournal.Record("信号修正", $"依据CH{series.Channel}，旧程序单位{unitInput.Text}；" + status.Text);
             }
-            catch (Exception ex) { if (!IsDisposed) status.Text = "修正失败：" + ex.Message; OperationJournal.Record("信号修正", ex.Message); }
-            finally { _busy = false; if (!IsDisposed) options.Enabled = true; }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) status.Text = "修正失败：" + ex.Message;
+                OperationJournal.Record("信号修正", ex.Message);
+            }
+            finally
+            {
+                _busy = false;
+                if (!IsDisposed) options.Enabled = true;
+            }
         }
 
         private void Preview()
@@ -96,7 +116,11 @@ namespace Page_switching.panel
                 status.Text = "新旧造波板位移对比已显示。";
                 OperationJournal.Record("信号修正", status.Text);
             }
-            catch (Exception ex) { status.Text = "预览失败：" + ex.Message; OperationJournal.Record("信号修正", status.Text); }
+            catch (Exception ex)
+            {
+                status.Text = "预览失败：" + ex.Message;
+                OperationJournal.Record("信号修正", status.Text);
+            }
         }
     }
 }

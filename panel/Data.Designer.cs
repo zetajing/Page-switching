@@ -57,12 +57,14 @@ partial class Data
         SuspendLayout();
         legacyExportButton.Name = "legacyExportButton";
         legacyExportButton.Text = "导出旧TXT";
+        legacyExportButton.Click += LegacyExportButton_Click;
         legacyExportButton.Size = new Size(112, 34);
         legacyExportButton.BackColor = Color.FromArgb(248, 250, 252);
             legacyExportButton.DefaultBack = Color.FromArgb(248, 250, 252);
         legacyExportButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
         analyzeButton.Name = "analyzeButton";
         analyzeButton.Text = "分析所选记录";
+        analyzeButton.Click += AnalyzeButton_Click;
         analyzeButton.Size = new Size(125, 34);
         analyzeButton.BackColor = Color.FromArgb(29, 78, 216);
             analyzeButton.DefaultBack = Color.FromArgb(29, 78, 216);
@@ -160,6 +162,7 @@ partial class Data
         refreshButton.Cursor = Cursors.Hand;
         refreshButton.Size = new Size(82, 34);
         refreshButton.Text = "查询";
+        refreshButton.Click += RefreshButton_Click;
         filters.Controls.Add(refreshButton);
         importButton.BackColor = Color.FromArgb(248, 250, 252);
             importButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -171,6 +174,7 @@ partial class Data
         importButton.Cursor = Cursors.Hand;
         importButton.Size = new Size(110, 34);
         importButton.Text = "导入旧数据";
+        importButton.Click += ImportButton_Click;
         actions.Controls.Add(importButton);
         exportButton.BackColor = Color.FromArgb(248, 250, 252);
             exportButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -182,6 +186,7 @@ partial class Data
         exportButton.Cursor = Cursors.Hand;
         exportButton.Size = new Size(96, 34);
         exportButton.Text = "导出 CSV";
+        exportButton.Click += ExportButton_Click;
         actions.Controls.Add(exportButton);
         syncButton.BackColor = Color.FromArgb(248, 250, 252);
             syncButton.DefaultBack = Color.FromArgb(248, 250, 252);
@@ -193,6 +198,7 @@ partial class Data
         syncButton.Cursor = Cursors.Hand;
         syncButton.Size = new Size(110, 34);
         syncButton.Text = "同步数据库";
+        syncButton.Click += SyncButton_Click;
         actions.Controls.Add(syncButton);
         actions.Controls.Add(legacyExportButton);
         actions.Controls.Add(analyzeButton);

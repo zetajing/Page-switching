@@ -12,6 +12,7 @@ namespace Page_switching.panel
             irregularSegmentComboBox.SelectedIndex = 0;
         }
 
+        // 父页面 waveform.cs 负责选择保存路径和执行计算，生成入口为 IrregularPage_GenerateRequested。
         internal event EventHandler? GenerateRequested;
         internal event EventHandler? OutputBrowseRequested;
 

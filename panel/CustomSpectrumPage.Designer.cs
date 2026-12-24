@@ -581,6 +581,7 @@ namespace Page_switching.panel
             spectrumBrowse.Size = new Size(133, 32);
             spectrumBrowse.TabIndex = 23;
             spectrumBrowse.Text = "浏览";
+            spectrumBrowse.Click += SpectrumBrowse_Click;
             //
             // caption_outputPath
             //
@@ -624,6 +625,7 @@ namespace Page_switching.panel
             outputBrowse.Size = new Size(133, 32);
             outputBrowse.TabIndex = 26;
             outputBrowse.Text = "浏览";
+            outputBrowse.Click += OutputBrowse_Click;
             //
             // runButton
             //
@@ -641,6 +643,7 @@ namespace Page_switching.panel
             runButton.Size = new Size(160, 34);
             runButton.TabIndex = 27;
             runButton.Text = "计算并保存";
+            runButton.Click += RunButton_Click;
             //
             // previewButton
             //
@@ -657,6 +660,7 @@ namespace Page_switching.panel
             previewButton.Size = new Size(160, 34);
             previewButton.TabIndex = 28;
             previewButton.Text = "查看输入谱";
+            previewButton.Click += PreviewButton_Click;
             //
             // status
             //

@@ -17,13 +17,8 @@ namespace Page_switching.panel
         {
             InitializeComponent();
             InitializeTables();
-            // 设计器只创建控件，文件读取和分析事件留给运行时。
+            // 仅运行时监听参数变化，参数改变后清除旧分析结果。
             if (System.ComponentModel.LicenseManager.UsageMode == System.ComponentModel.LicenseUsageMode.Designtime) return;
-            browseButton.Click += (_, _) => Browse();
-            analyzeButton.Click += async (_, _) => await AnalyzeAsync();
-            exportSpectrumButton.Click += (_, _) => Export(false);
-            exportElementsButton.Click += (_, _) => Export(true);
-            importResultsButton.Click += (_, _) => ImportLegacyResults();
             Disposed += DisposeLifetime;
             inputPath.TextChanged += (_, _) => ClearResult();
             AntdUI.InputNumber[] number_inputs =
@@ -46,19 +41,25 @@ namespace Page_switching.panel
             }
         }
 
+        private void ExportSpectrumButton_Click(object? sender, EventArgs e) =>
+            Export(statistics: false);
+
+        private void ExportElementsButton_Click(object? sender, EventArgs e) =>
+            Export(statistics: true);
+
         private void InitializeTables()
         {
             TableColumns.Initialize(elements, elementsRows, false,
                 "要素", "值");
         }
 
-        private void Browse()
+        private void BrowseButton_Click(object? sender, EventArgs e)
         {
             using var dialog = new OpenFileDialog { Filter = "采集文件 (*.csv;*.txt;*.dat)|*.csv;*.txt;*.dat" };
             if (dialog.ShowDialog(this) == DialogResult.OK) inputPath.Text = dialog.FileName;
         }
 
-        private async Task AnalyzeAsync()
+        private async void AnalyzeButton_Click(object? sender, EventArgs e)
         {
             if (_busy)
             {
@@ -184,30 +185,21 @@ namespace Page_switching.panel
                     throw new InvalidOperationException("分析输出不能覆盖原采集文件。");
                 using var writer = new StreamWriter(temporary, false, new UTF8Encoding(false));
                 var separator = Path.GetExtension(dialog.FileName).Equals(".csv", StringComparison.OrdinalIgnoreCase) ? "," : "\t";
-                if (statistics)
+                if (!statistics)
                 {
-                    if (separator == ",")
+                    WriteSpectrum(writer, _result, separator);
+                }
+                else if (separator == ",")
+                {
+                    writer.WriteLine("Element,Value");
+                    foreach (var item in _result.Statistics)
                     {
-                        writer.WriteLine("Element,Value");
-                        foreach (var item in _result.Statistics) writer.WriteLine(item.Key + "," + WaveSeriesFile.Format(item.Value));
-                    }
-                    else
-                    {
-                        var names = new[] { "max", "1/100", "1/10", "1/3", "_ave", "min" };
-                        double Value(string prefix) => _result.Statistics.First(x => x.Key.StartsWith(prefix + " (", StringComparison.Ordinal)).Value;
-                        if (names.Any(x => !double.IsFinite(Value("H" + x))))
-                            throw new InvalidOperationException("没有完整波，不能导出旧格式波浪要素；可导出CSV查看频谱统计。");
-                        writer.WriteLine(_result.Statistics.Keys.Any(x => x.Contains("旧单位")) ? "Wave Height (legacy unit)" : "Wave Height (m)");
-                        foreach (var name in names) writer.WriteLine(WaveSeriesFile.Format(Value("H" + name)));
-                        writer.WriteLine("Wave Period (s)");
-                        foreach (var name in names) writer.WriteLine(WaveSeriesFile.Format(Value("TH" + name)));
+                        writer.WriteLine(item.Key + "," + WaveSeriesFile.Format(item.Value));
                     }
                 }
                 else
                 {
-                    writer.WriteLine(string.Join(separator, "Frequency", "Theoretical", "Measured"));
-                    for (var i = 0; i < _result.Frequencies.Length; i++)
-                        writer.WriteLine(string.Join(separator, new[] { _result.Frequencies[i], _result.Theoretical[i], _result.Measured[i] }.Select(WaveSeriesFile.Format)));
+                    WriteLegacyElements(writer, _result.Statistics);
                 }
                 writer.Flush();
                 writer.Dispose();
@@ -216,11 +208,59 @@ namespace Page_switching.panel
                 status.Text = "已导出：" + dialog.FileName;
                 OperationJournal.Record("波浪分析", status.Text);
             }
-            catch (Exception ex) { status.Text = "导出失败：" + ex.Message; OperationJournal.Record("波浪分析", status.Text); }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception ex)
+            {
+                status.Text = "导出失败：" + ex.Message;
+                OperationJournal.Record("波浪分析", status.Text);
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
         }
 
-        private void ImportLegacyResults()
+        private static void WriteSpectrum(StreamWriter writer, WaveAnalysisResult result, string separator)
+        {
+            writer.WriteLine(string.Join(separator, "Frequency", "Theoretical", "Measured"));
+            for (int i = 0; i < result.Frequencies.Length; i++)
+            {
+                string frequency = WaveSeriesFile.Format(result.Frequencies[i]);
+                string theoretical = WaveSeriesFile.Format(result.Theoretical[i]);
+                string measured = WaveSeriesFile.Format(result.Measured[i]);
+                writer.WriteLine(string.Join(separator, frequency, theoretical, measured));
+            }
+        }
+
+        private static void WriteLegacyElements(StreamWriter writer, IReadOnlyDictionary<string, double> statistics)
+        {
+            // 旧 DAT 按固定顺序保存六组波高和对应周期，缺少完整波时不能写出。
+            string[] names = { "max", "1/100", "1/10", "1/3", "_ave", "min" };
+            double[] heights = new double[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                string prefix = "H" + names[i] + " (";
+                heights[i] = statistics.First(item => item.Key.StartsWith(prefix, StringComparison.Ordinal)).Value;
+                if (!double.IsFinite(heights[i]))
+                    throw new InvalidOperationException("没有完整波，不能导出旧格式波浪要素；可导出CSV查看频谱统计。");
+            }
+
+            bool has_legacy_unit = statistics.Keys.Any(key => key.Contains("旧单位"));
+            writer.WriteLine(has_legacy_unit ? "Wave Height (legacy unit)" : "Wave Height (m)");
+            foreach (double height in heights)
+            {
+                writer.WriteLine(WaveSeriesFile.Format(height));
+            }
+
+            writer.WriteLine("Wave Period (s)");
+            foreach (string name in names)
+            {
+                string prefix = "TH" + name + " (";
+                double period = statistics.First(item => item.Key.StartsWith(prefix, StringComparison.Ordinal)).Value;
+                writer.WriteLine(WaveSeriesFile.Format(period));
+            }
+        }
+
+        private void ImportResultsButton_Click(object? sender, EventArgs e)
         {
             if (_busy) return;
             using var spectrum = new OpenFileDialog { Filter = "旧频谱结果 (*.dat)|*.dat", Title = "选择旧频谱结果" };
@@ -241,7 +281,11 @@ namespace Page_switching.panel
                 status.Text = "已导入旧结果；波高保留旧程序单位，未重新计算。";
                 OperationJournal.Record("波浪分析", status.Text + spectrum.FileName);
             }
-            catch (Exception ex) { status.Text = "旧结果导入失败：" + ex.Message; OperationJournal.Record("波浪分析", status.Text); }
+            catch (Exception ex)
+            {
+                status.Text = "旧结果导入失败：" + ex.Message;
+                OperationJournal.Record("波浪分析", status.Text);
+            }
         }
 
         internal void OpenSession(WaveCaptureManifest manifest, int? channel)

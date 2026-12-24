@@ -247,6 +247,7 @@ namespace Page_switching.panel
             originalBrowse.Size = new Size(120, 32);
             originalBrowse.TabIndex = 2;
             originalBrowse.Text = "选择信号";
+            originalBrowse.Click += OriginalBrowse_Click;
             //
             // caption_measuredPath
             //
@@ -282,6 +283,7 @@ namespace Page_switching.panel
             measuredBrowse.Size = new Size(120, 32);
             measuredBrowse.TabIndex = 5;
             measuredBrowse.Text = "选择实测文件";
+            measuredBrowse.Click += MeasuredBrowse_Click;
             //
             // caption_outputPath
             //
@@ -317,6 +319,7 @@ namespace Page_switching.panel
             outputBrowse.Size = new Size(120, 32);
             outputBrowse.TabIndex = 8;
             outputBrowse.Text = "保存路径";
+            outputBrowse.Click += OutputBrowse_Click;
             //
             // parameters
             //
@@ -565,6 +568,7 @@ namespace Page_switching.panel
             previewButton.Size = new Size(128, 32);
             previewButton.TabIndex = 0;
             previewButton.Text = "新旧信号对比";
+            previewButton.Click += PreviewButton_Click;
             //
             // runButton
             //
@@ -579,6 +583,7 @@ namespace Page_switching.panel
             runButton.Size = new Size(128, 32);
             runButton.TabIndex = 1;
             runButton.Text = "修正并保存";
+            runButton.Click += RunButton_Click;
             //
             // body
             //
