@@ -142,7 +142,7 @@ namespace Page_switching
             diagnosticsButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             diagnosticsButton.Font = new Font("Microsoft YaHei UI", 10.5F);
             diagnosticsButton.ForeColor = Color.FromArgb(15, 23, 42);
-            diagnosticsButton.Location = new Point(10, 522);
+            diagnosticsButton.Location = new Point(10, 468);
             diagnosticsButton.Margin = new Padding(4);
             diagnosticsButton.Name = "diagnosticsButton";
             diagnosticsButton.Padding = new Padding(15, 0, 0, 0);
@@ -267,7 +267,7 @@ namespace Page_switching
             // 
             systemSectionLabel.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             systemSectionLabel.ForeColor = Color.FromArgb(100, 116, 139);
-            systemSectionLabel.Location = new Point(12, 486);
+            systemSectionLabel.Location = new Point(12, 432);
             systemSectionLabel.Margin = new Padding(4, 0, 4, 0);
             systemSectionLabel.Name = "systemSectionLabel";
             systemSectionLabel.Size = new Size(180, 26);
@@ -310,7 +310,7 @@ namespace Page_switching
             bu_Configuration.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             bu_Configuration.Font = new Font("Microsoft YaHei UI", 10.5F);
             bu_Configuration.ForeColor = Color.FromArgb(15, 23, 42);
-            bu_Configuration.Location = new Point(10, 576);
+            bu_Configuration.Location = new Point(10, 522);
             bu_Configuration.Margin = new Padding(4);
             bu_Configuration.Name = "bu_Configuration";
             bu_Configuration.Padding = new Padding(15, 0, 0, 0);
@@ -330,7 +330,7 @@ namespace Page_switching
             button5.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             button5.Font = new Font("Microsoft YaHei UI", 10.5F);
             button5.ForeColor = Color.FromArgb(15, 23, 42);
-            button5.Location = new Point(10, 422);
+            button5.Location = new Point(10, 368);
             button5.Margin = new Padding(4);
             button5.Name = "button5";
             button5.Padding = new Padding(15, 0, 0, 0);
@@ -350,7 +350,7 @@ namespace Page_switching
             button2.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             button2.Font = new Font("Microsoft YaHei UI", 10.5F);
             button2.ForeColor = Color.FromArgb(15, 23, 42);
-            button2.Location = new Point(10, 368);
+            button2.Location = new Point(10, 314);
             button2.Margin = new Padding(4);
             button2.Name = "button2";
             button2.Padding = new Padding(15, 0, 0, 0);
@@ -377,6 +377,7 @@ namespace Page_switching
             Bu_data.Size = new Size(180, 50);
             Bu_data.TabIndex = 4;
             Bu_data.Text = "数据管理";
+            Bu_data.Visible = false;
             Bu_data.Click += Bu_data_Click;
             // 
             // Bu_Calibration

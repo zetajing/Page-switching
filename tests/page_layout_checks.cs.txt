@@ -52,10 +52,12 @@ internal static class Program
             {
                 main.ClientSize = new System.Drawing.Size((int)(size.Width * scale), (int)(size.Height * scale)); main.Show(); Application.DoEvents();
                 var nav = (ScrollableControl)Field(main, "panel2");
+                Check(!Field(main, "Bu_data").Visible, "暂时隐藏数据管理入口");
                 Check(!Field(main, "analysisButton").Visible && !Field(main, "correctionButton").Visible,
                     "暂时隐藏波浪分析和信号修正入口");
-                foreach (string button in new[] { "Bu_auto", "Bu_manual", "controlAuthorityButton", "Bu_Calibration", "Bu_data", "button2", "button5", "diagnosticsButton", "bu_Configuration" })
+                foreach (string button in new[] { "Bu_auto", "Bu_manual", "controlAuthorityButton", "Bu_Calibration", "button2", "button5", "diagnosticsButton", "bu_Configuration" })
                 {
+                    Check(Field(main, button).Visible, button + " 应可见");
                     nav.ScrollControlIntoView(Field(main, button)); Application.DoEvents(); Within(Field(main, button), button);
                 }
                 Check(!Field(main, "accountPanel").Bounds.IntersectsWith(Field(main, "headerStatusPanel").Bounds), "账号与状态区重叠");

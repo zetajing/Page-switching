@@ -134,7 +134,7 @@ public partial class Config : UserControl
             _databaseConnectionTextBox.Text = connectionString;
 
             _databaseStateLabel.ForeColor = UiPalette.Success;
-            _databaseStateLabel.Text = "配置已保存，后台每5秒补传；可从数据管理进入数据库记录。";
+            _databaseStateLabel.Text = "配置已保存，后台每5秒补传。";
             ShowSaveResult("数据库配置保存成功。", UiPalette.Success, $"数据库配置已保存到 {settingsPath}。");
         }
         catch (Exception ex)
