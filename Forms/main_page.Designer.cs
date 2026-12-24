@@ -87,6 +87,7 @@ namespace Page_switching
             analysisButton.Size = new Size(180, 50);
             analysisButton.TabIndex = 12;
             analysisButton.Text = "波浪分析";
+            analysisButton.Visible = false;
             analysisButton.Click += AnalysisButton_Click;
             // 
             // correctionButton
@@ -107,6 +108,7 @@ namespace Page_switching
             correctionButton.Size = new Size(180, 50);
             correctionButton.TabIndex = 13;
             correctionButton.Text = "信号修正";
+            correctionButton.Visible = false;
             correctionButton.Click += CorrectionButton_Click;
             // 
             // controlAuthorityButton
@@ -140,7 +142,7 @@ namespace Page_switching
             diagnosticsButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             diagnosticsButton.Font = new Font("Microsoft YaHei UI", 10.5F);
             diagnosticsButton.ForeColor = Color.FromArgb(15, 23, 42);
-            diagnosticsButton.Location = new Point(10, 630);
+            diagnosticsButton.Location = new Point(10, 522);
             diagnosticsButton.Margin = new Padding(4);
             diagnosticsButton.Name = "diagnosticsButton";
             diagnosticsButton.Padding = new Padding(15, 0, 0, 0);
@@ -265,7 +267,7 @@ namespace Page_switching
             // 
             systemSectionLabel.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             systemSectionLabel.ForeColor = Color.FromArgb(100, 116, 139);
-            systemSectionLabel.Location = new Point(12, 594);
+            systemSectionLabel.Location = new Point(12, 486);
             systemSectionLabel.Margin = new Padding(4, 0, 4, 0);
             systemSectionLabel.Name = "systemSectionLabel";
             systemSectionLabel.Size = new Size(180, 26);
@@ -308,7 +310,7 @@ namespace Page_switching
             bu_Configuration.DefaultBorderColor = Color.FromArgb(203, 213, 225);
             bu_Configuration.Font = new Font("Microsoft YaHei UI", 10.5F);
             bu_Configuration.ForeColor = Color.FromArgb(15, 23, 42);
-            bu_Configuration.Location = new Point(10, 684);
+            bu_Configuration.Location = new Point(10, 576);
             bu_Configuration.Margin = new Padding(4);
             bu_Configuration.Name = "bu_Configuration";
             bu_Configuration.Padding = new Padding(15, 0, 0, 0);

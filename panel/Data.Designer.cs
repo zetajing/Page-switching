@@ -64,6 +64,7 @@ partial class Data
         legacyExportButton.DefaultBorderColor = Color.FromArgb(203, 213, 225);
         analyzeButton.Name = "analyzeButton";
         analyzeButton.Text = "分析所选记录";
+        analyzeButton.Visible = false;
         analyzeButton.Click += AnalyzeButton_Click;
         analyzeButton.Size = new Size(125, 34);
         analyzeButton.BackColor = Color.FromArgb(29, 78, 216);

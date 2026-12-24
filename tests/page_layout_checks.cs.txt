@@ -52,7 +52,9 @@ internal static class Program
             {
                 main.ClientSize = new System.Drawing.Size((int)(size.Width * scale), (int)(size.Height * scale)); main.Show(); Application.DoEvents();
                 var nav = (ScrollableControl)Field(main, "panel2");
-                foreach (string button in new[] { "Bu_auto", "Bu_manual", "controlAuthorityButton", "Bu_Calibration", "Bu_data", "button2", "button5", "analysisButton", "correctionButton", "diagnosticsButton", "bu_Configuration" })
+                Check(!Field(main, "analysisButton").Visible && !Field(main, "correctionButton").Visible,
+                    "暂时隐藏波浪分析和信号修正入口");
+                foreach (string button in new[] { "Bu_auto", "Bu_manual", "controlAuthorityButton", "Bu_Calibration", "Bu_data", "button2", "button5", "diagnosticsButton", "bu_Configuration" })
                 {
                     nav.ScrollControlIntoView(Field(main, button)); Application.DoEvents(); Within(Field(main, button), button);
                 }
@@ -74,11 +76,12 @@ internal static class Program
                     if (field == "_dataPage")
                     {
                         foreach (string name in new[] { "fromDate", "toDate", "channelPicker", "refreshButton", "importButton", "exportButton",
-                            "syncButton", "legacyExportButton", "analyzeButton", "databaseButton", "sessionGrid", "content", "sampleGrid", "preview" })
+                            "syncButton", "legacyExportButton", "databaseButton", "sessionGrid", "content", "sampleGrid", "preview" })
                             Within(Field(page, name), "数据管理 " + name);
                         Check(Field(page, "content").Height >= 150 * scale, "数据明细和波形不能被工具栏挤出页面");
                         Check(Field(page, "filters").Height + Field(page, "actions").Height <= 130 * scale, "筛选和操作区保持紧凑");
-                        Check(Field(page, "databaseButton").Parent == Field(page, "analyzeButton").Parent
+                        Check(!Field(page, "analyzeButton").Visible, "数据管理暂时隐藏分析所选记录");
+                        Check(Field(page, "databaseButton").Parent == Field(page, "actions")
                             && Field(page, "refreshButton").Parent != Field(page, "databaseButton").Parent, "筛选与任务操作分行");
                     }
                     if (field == "_configPage")
