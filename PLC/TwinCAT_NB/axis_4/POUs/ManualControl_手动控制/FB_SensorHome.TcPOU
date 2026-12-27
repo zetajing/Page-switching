@@ -78,6 +78,8 @@ VAR CONSTANT
 END_VAR
 VAR
     state : USINT;
+    has_sensor_conflict : BOOL; // 两侧限位同时触发，或原点开关与限位同时触发。
+    is_search_active : BOOL; // 本扫描进入状态机前是否正在寻原，含等待和偏移阶段。
     watchdog : TON;
     active_timeout : TIME;
     max_travel : LREAL;
@@ -94,8 +96,12 @@ is_set_reference := FALSE;
 is_move_offset := FALSE;
 
 // 先检查整次寻原的超时和联锁。CheckRun 若中止，本次 CASE 直接处理 ABORTING。
-watchdog(IN := (state <> IDLE) AND (state <> ABORTING), PT := active_timeout);
-IF (state <> IDLE) AND (state <> ABORTING) THEN
+// 启动检查和运行检查共用本扫描的开关状态，各自保留故障判断顺序。
+has_sensor_conflict := (is_positive_limit AND is_negative_limit)
+    OR (is_home_sensor AND (is_positive_limit OR is_negative_limit));
+is_search_active := (state <> IDLE) AND (state <> ABORTING);
+watchdog(IN := is_search_active, PT := active_timeout);
+IF is_search_active THEN
     CheckRun();
 END_IF
 
@@ -230,8 +236,7 @@ IF (home_offset <> 0) AND NOT ((position_tolerance > 0)
     RETURN;
 END_IF
 
-IF (is_positive_limit AND is_negative_limit)
-    OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
+IF has_sensor_conflict THEN
     error_id := ERROR_SENSORS;
     RETURN;
 END_IF
@@ -292,8 +297,7 @@ IF (state >= MOVE_OFFSET) AND (state <= SET_FINAL_ZERO) THEN
     END_IF
 END_IF
 
-IF (is_positive_limit AND is_negative_limit)
-    OR (is_home_sensor AND (is_positive_limit OR is_negative_limit)) THEN
+IF has_sensor_conflict THEN
     AbortSearch(ERROR_SENSORS);
     RETURN;
 END_IF

@@ -63,9 +63,11 @@ def main_source(root):
 
 
 def extract_manual_permission(source):
-    # B 版直接计算手动许可，旧版诊断测试仍需执行前置原因判断。
+    # 从轴就绪判断开始执行，包含停车、复位和最终手动许可。
     start = source.index('xManual :=')
-    if 'Data.xFeedbackValid :=' in source[:start]:
+    if 'xAxisReady :=' in source[:start]:
+        start = source.index('xAxisReady :=')
+    elif 'Data.xFeedbackValid :=' in source[:start]:
         start = source.index('Data.xFeedbackValid :=')
     end = source.index(';', source.index('xManual :=', start)) + 1
     return re.sub(r'//[^\n]*', '', source[start:end])

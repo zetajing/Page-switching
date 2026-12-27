@@ -108,12 +108,16 @@ class AxisEnableChecks(unittest.TestCase):
         scan = main.findtext('./POU/Implementation/ST')
         self.assertLess(scan.index('A04_TrajectoryControl();'), scan.index('A05_ManualAxes();'))
         manual = main.findtext(".//Action[@Name='A05_ManualAxes']/Implementation/ST")
+        manual = re.sub(r'//[^\n]*', '', manual)
+        permit = 'xAxisPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand;'
+        self.assertEqual(manual.count('xAxisPermit :='), 1)
+        self.assertLess(manual.index(permit), manual.index('fbAxis1('))
         calls = re.findall(r'\bfbAxis([1-4])\(([^;]+)\);', manual)
         self.assertEqual([axis for axis, _ in calls], ['1', '2', '3', '4'])
         for axis, arguments in calls:
             with self.subTest(axis=axis):
                 self.assertIn(f'Axis := GVL_sy.axis[{axis}]', arguments)
-                self.assertIn('xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand', arguments)
+                self.assertIn('xPermit := xAxisPermit,', arguments)
                 self.assertIn('xGroupBusy := GVL_motion.xBusy', arguments)
                 self.assertIn(f'sensor_home_settings := GVL_motion.aSensorHome[{axis}]', arguments)
         source = pou_source(ROOT / 'axis_4/POUs/ManualControl_手动控制/FB_AxisControl.TcPOU')

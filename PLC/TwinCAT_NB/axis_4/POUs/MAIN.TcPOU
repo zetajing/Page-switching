@@ -16,6 +16,7 @@ VAR
     aCommands : ARRAY[1..4] OF ST_AxisCommand; // 本扫描从当前持有站邮箱取出的四轴手动命令副本。
     aEmptyCommands : ARRAY[1..4] OF ST_AxisCommand; // 全零命令模板；无有效控制权时用于清除内部动作请求。
     xControlBusy : BOOL; // 实际运动、轨迹或轴块忙的汇总，作为禁止控制权交接的判据。
+    xAxisPermit : BOOL; // 四轴共用的运行许可，交接扫描的命令清除由 A03 负责。
     xCommandPermit : BOOL; // 允许转交当前持有站手动命令；控制权交接扫描为 FALSE。
 
     fbTrajectory : FB_FourAxisTrajectory; // 四轴点位接收、拼表、校验及轨迹执行实例。
@@ -170,11 +171,11 @@ fbTrajectory(Axes := GVL_sy.axis, xAxesReady := xAxesReady, xAbort := xAbort,
       <Implementation>
         <ST><![CDATA[// 调用四轴基础控制；更新 NC 控制输出及 GVL_axis 实际反馈。
 // 每轴独立保存运动块状态。即使没有按钮请求，也要继续调用，才能跟踪停车和回原进度。
-// 这里的 xPermit 合并运行许可和控制权。A03 的 xCommandPermit 只检查控制权和交接状态。
+xAxisPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand;
 fbAxis1(Axis := GVL_sy.axis[1],
     Data := GVL_axis.Axis1,
     Config := GVL_motion.aConfig[1],
-    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand,
+    xPermit := xAxisPermit,
     xPositiveLimit := GVL_motion.axPositiveLimit[1],
     xNegativeLimit := GVL_motion.axNegativeLimit[1],
     xHomeSensor := GVL_motion.axHomeSensor[1],
@@ -184,7 +185,7 @@ fbAxis1(Axis := GVL_sy.axis[1],
 fbAxis2(Axis := GVL_sy.axis[2],
     Data := GVL_axis.Axis2,
     Config := GVL_motion.aConfig[2],
-    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand,
+    xPermit := xAxisPermit,
     xPositiveLimit := GVL_motion.axPositiveLimit[2],
     xNegativeLimit := GVL_motion.axNegativeLimit[2],
     xHomeSensor := GVL_motion.axHomeSensor[2],
@@ -194,7 +195,7 @@ fbAxis2(Axis := GVL_sy.axis[2],
 fbAxis3(Axis := GVL_sy.axis[3],
     Data := GVL_axis.Axis3,
     Config := GVL_motion.aConfig[3],
-    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand,
+    xPermit := xAxisPermit,
     xPositiveLimit := GVL_motion.axPositiveLimit[3],
     xNegativeLimit := GVL_motion.axNegativeLimit[3],
     xHomeSensor := GVL_motion.axHomeSensor[3],
@@ -204,7 +205,7 @@ fbAxis3(Axis := GVL_sy.axis[3],
 fbAxis4(Axis := GVL_sy.axis[4],
     Data := GVL_axis.Axis4,
     Config := GVL_motion.aConfig[4],
-    xPermit := GVL_motion.xMotionPermit AND GVL_control.xCanCommand,
+    xPermit := xAxisPermit,
     xPositiveLimit := GVL_motion.axPositiveLimit[4],
     xNegativeLimit := GVL_motion.axNegativeLimit[4],
     xHomeSensor := GVL_motion.axHomeSensor[4],
