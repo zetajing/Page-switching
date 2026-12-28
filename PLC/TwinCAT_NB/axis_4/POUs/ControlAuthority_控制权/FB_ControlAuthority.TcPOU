@@ -12,6 +12,9 @@ VAR
     xOwnerLost : BOOL; // 持有站失联锁存；恢复心跳不恢复旧授权，停稳后才清旧持有者。
     xResetCommands : BOOL; // 撤权后同扫描重新授予原站，也必须清旧命令。
     xLocked : BOOL; // 申请、释放、失联退出统一使用这一份运动联锁。
+    udiHeartbeat : UDINT; // 当前循环站点的心跳，只读一次用于比较和保存。
+    xHeartbeatChanged : BOOL;
+    xPendingManualCommand : BOOL; // 持有站的任一轴有点动或回原请求，防止启动时被接管。
     axSeenHeartbeat : ARRAY[1..3] OF BOOL; // 各站自启动以来是否出现过心跳变化，索引 1～3 对应站号。
     aLastHeartbeat : ARRAY[1..3] OF UDINT; // 各站上一扫描心跳值，仅用于判断心跳是否变化，不要求连续递增。
     aTimeout : ARRAY[1..3] OF TON; // 各站心跳超时定时器；连续 3 秒不变化判离线。
@@ -27,11 +30,11 @@ xResetCommands := FALSE;
 
 // 心跳至少变化过一次才算上线。连续 3 秒不变则离线，比较后再保存本次心跳。
 FOR i := 1 TO 3 DO
-    IF GVL_control.aStation[i].udiHeartbeat <> aLastHeartbeat[i] THEN
-        axSeenHeartbeat[i] := TRUE;
-    END_IF
-    aTimeout[i](IN := GVL_control.aStation[i].udiHeartbeat = aLastHeartbeat[i], PT := T#3S);
-    aLastHeartbeat[i] := GVL_control.aStation[i].udiHeartbeat;
+    udiHeartbeat := GVL_control.aStation[i].udiHeartbeat;
+    xHeartbeatChanged := udiHeartbeat <> aLastHeartbeat[i];
+    axSeenHeartbeat[i] := axSeenHeartbeat[i] OR xHeartbeatChanged;
+    aTimeout[i](IN := NOT xHeartbeatChanged, PT := T#3S);
+    aLastHeartbeat[i] := udiHeartbeat;
     GVL_control.aStation[i].xOnline := axSeenHeartbeat[i] AND NOT aTimeout[i].Q;
 END_FOR
 
@@ -43,6 +46,7 @@ IF xFeedbackInvalid THEN
 END_IF
 
 // 3. 失联后记住原持有站，直到交接锁解除。心跳恢复也不能恢复旧授权。
+xPendingManualCommand := FALSE;
 IF nOwner <> 0 THEN
     xOwnerLost := xOwnerLost OR NOT GVL_control.aStation[nOwner].xOnline;
 
@@ -50,12 +54,12 @@ IF nOwner <> 0 THEN
     // 失联后忽略旧邮箱中的保持命令，让实际停车完成后可以退出，不会永远卡住 Owner。
     IF NOT xOwnerLost THEN
         FOR j := 1 TO 4 DO
-            xLocked := xLocked OR GVL_control.aStation[nOwner].aAxis[j].jogz
+            xPendingManualCommand := xPendingManualCommand OR GVL_control.aStation[nOwner].aAxis[j].jogz
                 OR GVL_control.aStation[nOwner].aAxis[j].jogf
                 OR GVL_control.aStation[nOwner].aAxis[j].gohome
                 OR GVL_control.aStation[nOwner].aAxis[j].xHomeWithOffset;
         END_FOR
-        xLocked := xLocked OR GVL_control.aStation[nOwner].xWaveSession
+        xLocked := xLocked OR xPendingManualCommand OR GVL_control.aStation[nOwner].xWaveSession
             OR ((GVL_motion.nCommandStation = nOwner) AND GVL_motion.xStart);
     END_IF
 
@@ -118,14 +122,15 @@ IF GVL_control.xOwnerChanged THEN
 END_IF
 
 // 7. 发布本次仲裁结果。失联停车期间 nOwner 可能仍有站号，发命令要看 xCanCommand。
+// 站号 0 不能访问站点数组。先确定持有站能否发令，再同步三个站的授权标志。
 IF nOwner = 0 THEN
     xOwnerLost := FALSE;
+    GVL_control.xCanCommand := FALSE;
+ELSE
+    GVL_control.xCanCommand := NOT xOwnerLost AND GVL_control.aStation[nOwner].xOnline;
 END_IF
-
-GVL_control.xCanCommand := FALSE;
 FOR i := 1 TO 3 DO
-    GVL_control.aStation[i].xGranted := (nOwner = i) AND NOT xOwnerLost AND GVL_control.aStation[i].xOnline;
-    GVL_control.xCanCommand := GVL_control.xCanCommand OR GVL_control.aStation[i].xGranted;
+    GVL_control.aStation[i].xGranted := (nOwner = i) AND GVL_control.xCanCommand;
 END_FOR
 
 GVL_control.nOwner := nOwner;

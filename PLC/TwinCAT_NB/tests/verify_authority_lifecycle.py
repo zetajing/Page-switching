@@ -81,6 +81,26 @@ class AuthorityLifecycleChecks(unittest.TestCase):
             for command in station.aAxis.values():
                 self.assertFalse(command.xStart or command.jogz or command.jogf or command.gohome)
 
+    def test_station_heartbeats_and_grants_are_independent(self):
+        for owner in range(1, 4):
+            fixture = AuthorityFixture()
+            fixture.scan(beats=())
+            self.assertFalse(any(station.xOnline for station in fixture.stations.values()))
+            self.assertEqual(fixture.request(station=owner, beats=(1, 2, 3)), 1)
+            others = [station for station in fixture.stations if station != owner]
+
+            # 每次模拟 250 ms。只有持有站停止心跳，另外两站不能替它续期。
+            for _ in range(11):
+                fixture.scan(beats=others)
+            self.assertTrue(fixture.control.xCanCommand)
+            for number, station in fixture.stations.items():
+                self.assertEqual(station.xGranted, number == owner)
+
+            fixture.scan(beats=others)
+            self.assert_cleared(fixture)
+            for number, station in fixture.stations.items():
+                self.assertEqual(station.xOnline, number != owner)
+
     def test_faulted_idle_owner_disconnect_reconnect_reapply_release(self):
         f = AuthorityFixture()
         # 连续三次关闭、重开上位机，覆盖旧心跳/应答序号和失联锁存的完整生命周期。

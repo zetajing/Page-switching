@@ -111,42 +111,11 @@ GVL_HMI.stMonitor.nFaultState := GVL_motion.nFaultState;
 GVL_HMI.stMonitor.udiCleanupErrorId := GVL_motion.udiCleanupErrorId;
 GVL_HMI.stMonitor.nByteSize := SIZEOF(GVL_HMI.stMonitor);
 
-// 四轴按相同顺序复制实际反馈。核对时，等号两侧的轴号应一致。
-GVL_HMI.stMonitor.Axis1.lrActualPosition := GVL_axis.Axis1.lrActualPosition;
-GVL_HMI.stMonitor.Axis1.lrSpeed := GVL_axis.Axis1.lrSpeed;
-GVL_HMI.stMonitor.Axis1.xHomed := GVL_axis.Axis1.xHomed;
-GVL_HMI.stMonitor.Axis1.xError := GVL_axis.Axis1.xError;
-GVL_HMI.stMonitor.Axis1.xPositiveLimit := GVL_axis.Axis1.xPositiveLimit;
-GVL_HMI.stMonitor.Axis1.xNegativeLimit := GVL_axis.Axis1.xNegativeLimit;
-GVL_HMI.stMonitor.Axis1.xOriginSignal := GVL_axis.Axis1.xOriginSignal;
-GVL_HMI.stMonitor.Axis1.xEnabled := GVL_axis.Axis1.xEnabled;
-
-GVL_HMI.stMonitor.Axis2.lrActualPosition := GVL_axis.Axis2.lrActualPosition;
-GVL_HMI.stMonitor.Axis2.lrSpeed := GVL_axis.Axis2.lrSpeed;
-GVL_HMI.stMonitor.Axis2.xHomed := GVL_axis.Axis2.xHomed;
-GVL_HMI.stMonitor.Axis2.xError := GVL_axis.Axis2.xError;
-GVL_HMI.stMonitor.Axis2.xPositiveLimit := GVL_axis.Axis2.xPositiveLimit;
-GVL_HMI.stMonitor.Axis2.xNegativeLimit := GVL_axis.Axis2.xNegativeLimit;
-GVL_HMI.stMonitor.Axis2.xOriginSignal := GVL_axis.Axis2.xOriginSignal;
-GVL_HMI.stMonitor.Axis2.xEnabled := GVL_axis.Axis2.xEnabled;
-
-GVL_HMI.stMonitor.Axis3.lrActualPosition := GVL_axis.Axis3.lrActualPosition;
-GVL_HMI.stMonitor.Axis3.lrSpeed := GVL_axis.Axis3.lrSpeed;
-GVL_HMI.stMonitor.Axis3.xHomed := GVL_axis.Axis3.xHomed;
-GVL_HMI.stMonitor.Axis3.xError := GVL_axis.Axis3.xError;
-GVL_HMI.stMonitor.Axis3.xPositiveLimit := GVL_axis.Axis3.xPositiveLimit;
-GVL_HMI.stMonitor.Axis3.xNegativeLimit := GVL_axis.Axis3.xNegativeLimit;
-GVL_HMI.stMonitor.Axis3.xOriginSignal := GVL_axis.Axis3.xOriginSignal;
-GVL_HMI.stMonitor.Axis3.xEnabled := GVL_axis.Axis3.xEnabled;
-
-GVL_HMI.stMonitor.Axis4.lrActualPosition := GVL_axis.Axis4.lrActualPosition;
-GVL_HMI.stMonitor.Axis4.lrSpeed := GVL_axis.Axis4.lrSpeed;
-GVL_HMI.stMonitor.Axis4.xHomed := GVL_axis.Axis4.xHomed;
-GVL_HMI.stMonitor.Axis4.xError := GVL_axis.Axis4.xError;
-GVL_HMI.stMonitor.Axis4.xPositiveLimit := GVL_axis.Axis4.xPositiveLimit;
-GVL_HMI.stMonitor.Axis4.xNegativeLimit := GVL_axis.Axis4.xNegativeLimit;
-GVL_HMI.stMonitor.Axis4.xOriginSignal := GVL_axis.Axis4.xOriginSignal;
-GVL_HMI.stMonitor.Axis4.xEnabled := GVL_axis.Axis4.xEnabled;
+// 轴号一一对应，四轴共用同一份基础反馈字段映射。
+PublishMonitorAxis(AxisData := GVL_axis.Axis1, AxisFeedback := GVL_HMI.stMonitor.Axis1);
+PublishMonitorAxis(AxisData := GVL_axis.Axis2, AxisFeedback := GVL_HMI.stMonitor.Axis2);
+PublishMonitorAxis(AxisData := GVL_axis.Axis3, AxisFeedback := GVL_HMI.stMonitor.Axis3);
+PublishMonitorAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stMonitor.Axis4);
 
 // 自动页分别跟踪接收进度、拼表进度和当前给定点号。写入成功后仍要等待 PLC 确认。
 GVL_HMI.stMonitor.nTrajectoryState := GVL_motion.nState;
@@ -206,6 +175,26 @@ PublishManualAxis(AxisData := GVL_axis.Axis4, AxisFeedback := GVL_HMI.stManualDi
 // 四轴诊断写完后再复制心跳，供手动页与基础帧核对。
 GVL_HMI.stManualDiagnostics.udiHeartbeat := GVL_HMI.stMonitor.udiHeartbeat;
 ]]></ST></Implementation>
+    <Method Name="PublishMonitorAxis" Id="{C3444441-D57D-49B4-BD05-B58142491402}">
+      <Declaration><![CDATA[METHOD PRIVATE PublishMonitorAxis
+VAR_IN_OUT CONSTANT
+    AxisData : ST_AxisAds;
+END_VAR
+VAR_IN_OUT
+    AxisFeedback : ST_AxisMonitor;
+END_VAR
+]]></Declaration>
+      <Implementation><ST><![CDATA[// 只复制轴块已更新的反馈，不把运动请求当作实际状态。
+AxisFeedback.lrActualPosition := AxisData.lrActualPosition;
+AxisFeedback.lrSpeed := AxisData.lrSpeed;
+AxisFeedback.xHomed := AxisData.xHomed;
+AxisFeedback.xError := AxisData.xError;
+AxisFeedback.xPositiveLimit := AxisData.xPositiveLimit;
+AxisFeedback.xNegativeLimit := AxisData.xNegativeLimit;
+AxisFeedback.xOriginSignal := AxisData.xOriginSignal;
+AxisFeedback.xEnabled := AxisData.xEnabled;
+]]></ST></Implementation>
+    </Method>
     <Method Name="PublishManualAxis" Id="{5669E01B-2F3F-4548-9A3E-E0C5183CC1D2}">
       <Declaration><![CDATA[METHOD PRIVATE PublishManualAxis
 VAR_IN_OUT CONSTANT
