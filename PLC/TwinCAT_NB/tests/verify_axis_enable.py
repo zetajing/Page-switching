@@ -185,6 +185,12 @@ class AxisEnableChecks(unittest.TestCase):
         self.assertFalse(values['xJogArmed'] or values['is_jog_backward'])
         self.assertTrue(values['is_jog_forward'])
         self.assertEqual(values['lrJogVelocity'], 1)
+        # 停车请求已经撤销，但 MC_Stop 仍锁轴时，两个方向都不能输出。
+        values['fbStop'].Busy = True
+        self.jog.run(values)
+        self.assertFalse(values['xCanHomeJog'] or values['xCanManualJog'])
+        self.assertFalse(values['is_jog_forward'] or values['is_jog_backward'])
+        values['fbStop'].Busy = False
         values['Data'].xStop = True
         self.program.run(values)
         self.assertTrue(values['xStopExecute'])

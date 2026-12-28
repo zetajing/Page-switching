@@ -34,6 +34,8 @@ class ManualDiagnosticsChecks(unittest.TestCase):
         common = extract_manual_permission(source)
         jog = source[source.index("IF NOT xManual OR fbHome.Busy"):source.index("IF is_sensor_home_active THEN")]
         cls.program = StBranch(without_comments(common + "\n" + jog))
+        faults = source[source.index("xHasFault :="):source.index("UpdateManualDiagnostics();")]
+        cls.faults = StBranch(without_comments(faults))
         if not without_comments(source).strip().endswith("UpdateManualDiagnostics();"):
             raise AssertionError("单轴块应在完成控制和反馈后调用手动诊断")
         diagnostic = axis.findtext("./POU/Method[@Name='UpdateManualDiagnostics']/Implementation/ST")
@@ -59,6 +61,32 @@ class ManualDiagnosticsChecks(unittest.TestCase):
     def scan(self, values):
         self.program.run(values)
         self.diagnose.run(values)
+
+    def test_first_fault_wins_even_with_zero_code_and_clears_on_recovery(self):
+        values = self.fixture()
+        axis = values["Axis"].Status
+        axis.ErrorId = 0
+        blocks = ["fbPower", "fbStop", "fbHome", "fbJog", "fbReset", "reference_home", "offset_move"]
+        for code, name in enumerate(blocks, 1):
+            values[name] = NS(Error=True, ErrorID=code)
+        values["sensor_home"] = NS(error_id=0xF104)
+        feedback = values["Data"]
+
+        # 从最高优先级依次解除故障，验证下一个故障接替显示。
+        axis.Error = True
+        self.faults.run(values)
+        self.assertEqual((feedback.xError, feedback.udiErrorId), (True, 0))
+        axis.Error = False
+        for code, name in enumerate(blocks, 1):
+            self.faults.run(values)
+            self.assertEqual((feedback.xError, feedback.udiErrorId), (True, code), name)
+            values[name].Error = False
+
+        self.faults.run(values)
+        self.assertEqual((feedback.xError, feedback.udiErrorId), (True, 0xF104))
+        values["sensor_home"].error_id = 0
+        self.faults.run(values)
+        self.assertEqual((feedback.xError, feedback.udiErrorId), (False, 0))
 
     def test_diagnostics_do_not_change_motion_during_limit_release(self):
         values = self.fixture()

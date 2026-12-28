@@ -47,6 +47,9 @@ VAR
     xStopRequest : BOOL; // 停止、撤使能、许可丢失、限位或运动中参数失效产生的停车条件。
     xHoldPower : BOOL; // 运动/停车未完成或组仍占用时，临时保持已有使能。
     xJogArmed : BOOL; // 联停或轨迹占用后，须先释放按钮才重新允许点动。
+    xCanHomeJog : BOOL; // 寻原占用本轴且停车锁已释放，方向由寻原块决定。
+    xCanManualJog : BOOL; // 普通点动许可，方向仍需检查正反按钮互斥。
+    xHasFault : BOOL; // 按故障优先级判定，不能仅靠错误码是否为零判断。
     xJogSpeedValid : BOOL; // 点动速度为正且不超过最大速度。
     lrJogVelocity : LREAL; // 本扫描合法点动速度，单位为 NC 位置单位/秒；无效输入置零。
     lrStopDeceleration : LREAL; // 本扫描停车减速度，单位为 NC 位置单位/秒²；参数无效时按 MC_Stop 默认规则处理。
@@ -134,12 +137,13 @@ ELSE
 END_IF
 
 // 寻原期间由寻原块决定方向和速度，普通按钮不能接管。两条路径共用下方的 MC_Jog。
+xCanHomeJog := is_sensor_home_active AND NOT fbStop.Busy AND NOT xStopRequest;
+xCanManualJog := xManual AND xJogArmed AND xJogSpeedValid AND NOT fbHome.Busy AND NOT Data.gohome;
 IF is_sensor_home_active THEN
-    // 锁释放前只允许退回请求撤销锁，实际 JOG 要等 MC_Stop.Busy 清掉。
-    is_jog_forward := sensor_home.is_jog_forward AND NOT fbStop.Busy AND NOT xStopRequest;
-    is_jog_backward := sensor_home.is_jog_backward AND NOT fbStop.Busy AND NOT xStopRequest;
+    is_jog_forward := sensor_home.is_jog_forward AND xCanHomeJog;
+    is_jog_backward := sensor_home.is_jog_backward AND xCanHomeJog;
     lrJogVelocity := sensor_home.jog_speed;
-ELSIF xManual AND xJogArmed AND xJogSpeedValid AND NOT fbHome.Busy AND NOT Data.gohome THEN
+ELSIF xCanManualJog THEN
     // 普通点动只接受单一方向，两个按钮同时按下时两个方向都不输出。
     is_jog_forward := Data.jogz AND NOT Data.jogf;
     is_jog_backward := Data.jogf AND NOT Data.jogz;
@@ -175,8 +179,8 @@ Data.xStopped := NOT Axis.Status.Moving AND NOT Axis.Status.IoDataInvalid
 Data.xBusy := xGroupBusy OR is_sensor_home_active
     OR fbJog.Busy OR fbHome.Busy OR fbStop.Busy OR fbReset.Busy;
 
-// 同时出现多个故障时按以下顺序报告第一项，每次扫描先清除旧码。
-Data.udiErrorId := 0;
+// 命中任一分支即报告故障，即使首个故障码暂时为 0，也不跳过它。
+xHasFault := TRUE;
 IF Axis.Status.Error THEN
     Data.udiErrorId := Axis.Status.ErrorId;
 ELSIF fbPower.Error THEN
@@ -195,12 +199,11 @@ ELSIF offset_move.Error THEN
     Data.udiErrorId := offset_move.ErrorID;
 ELSIF sensor_home.error_id <> 0 THEN
     Data.udiErrorId := sensor_home.error_id;
+ELSE
+    xHasFault := FALSE;
+    Data.udiErrorId := 0;
 END_IF
-
-// 单独汇总错误标志，避免故障码暂时为 0 时漏报故障。
-Data.xError := Axis.Status.Error OR fbPower.Error OR fbStop.Error
-    OR fbHome.Error OR fbJog.Error OR fbReset.Error OR reference_home.Error OR offset_move.Error
-    OR (sensor_home.error_id <> 0);
+Data.xError := xHasFault;
 
 // 10. 运动指令和实际反馈都已处理完，最后为手动页生成诊断。
 UpdateManualDiagnostics();
