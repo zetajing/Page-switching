@@ -76,7 +76,7 @@ class AxisEnableChecks(unittest.TestCase):
         monitor_check = re.search(r'GVL_HMI.stMonitor.xConfigValid\s*:=\s*'
                                   r'(GVL_HMI.stMonitor.xConfigValid\s+AND.*?);', feedback, re.S)[1]
         trajectory = pou_source(ROOT / 'axis_4/POUs/Trajectory_点位与轨迹/FB_FourAxisTrajectory.TcPOU')
-        trajectory_check = re.search(r'xValid\s*:=\s*(\(aConfig\[i\].lrMinPosition.*?);', trajectory, re.S)[1]
+        trajectory_check = re.search(r'xAxisConfigValid\s*:=\s*(\(aConfig\[i\].lrMinPosition.*?);', trajectory, re.S)[1]
         for axis, config in enumerate(configs, 1):
             values = self.fixture()
             values['Config'] = config

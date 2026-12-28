@@ -58,7 +58,20 @@ VAR
     xMovesIdle : BOOL; // 四个首点定位块均已释放 Busy。
     xEnablePending : BOOL; // 至少一个外部给定开启块仍忙，退出时先等待开启请求结束。
     xFeed : BOOL; // 本扫描需要向四轴发送外部位置给定。
-    xValid : BOOL; // 当前轴配置、首点到位或内存复制批次的临时检查结果，每次检查重新赋值。
+    // 下列阶段检查值只在对应请求或阶段更新，在线查看时结合 nState 判断。
+    xUploadHeaderValid : BOOL; // 总点数、周期及轨迹序号符合上传要求。
+    xSegmentValid : BOOL; // 本段连续，且长度与剩余点数匹配。
+    xCopySucceeded : BOOL; // 本批四轴点位都已复制。
+    xTableReady : BOOL; // 启动请求对应当前站已拼好的轨迹，且序号尚未消费。
+    xStartBlocked : BOOL; // 轴未就绪、动作占用或联锁禁止启动。
+    xAxisConfigValid : BOOL; // 当前检查轴的锁存参数有效。
+    xAtFirstPoint : BOOL; // 四轴实际位置和设定位置均在首点容差内。
+    xLastPoint : BOOL; // 本次取点是否为末点，四轴共用。
+    xAllSetVelocitiesZero : BOOL; // 仅表示四轴给定速度归零，实际停稳在状态 70 确认。
+    // 以下三个 Execute 条件在阶段处理后统一计算。
+    xMoveToFirstPoint : BOOL;
+    xEnableSetpoint : BOOL;
+    xDisableSetpoint : BOOL;
     xCommandAllowed : BOOL; // 轨迹命令来源为当前有效持有站，且本扫描未发生控制权交接。
     xStopCommand : BOOL; // 当前持有站发出的有效组停止保持命令。
     xUploadRequest : BOOL; // 本扫描获准处理的段登记请求；原始沿已消费后再过滤权限。
@@ -138,7 +151,11 @@ IF GVL_control.xOwnerChanged OR NOT GVL_control.xCanCommand THEN
     GVL_motion.xDataReady := FALSE;
     GVL_motion.nUploadStation := 0;
     IF (nState = cStateIdle) OR (nState = cStateAssemble) THEN
-        nCount := 0; nReceived := 0; nLoaded := 0; udiSequence := 0; nState := cStateIdle;
+        nCount := 0;
+        nReceived := 0;
+        nLoaded := 0;
+        udiSequence := 0;
+        nState := cStateIdle;
     END_IF
 END_IF
 
@@ -149,7 +166,9 @@ udiLastHeartbeat := GVL_motion.udiHeartbeat;
 tmEnable(IN := nState = cStateEnableSetpoint, PT := T#5S);
 tmMoveInit(IN := nState = cStateMoveToFirstPoint, PT := T#60S);
 tmExit(IN := (nState = cStateDisableSetpoint) OR (nState = cStateWaitForStandstill), PT := T#5S);
-IF nState <> cStateDecelerate THEN nStopCycles := 0; END_IF
+IF nState <> cStateDecelerate THEN
+    nStopCycles := 0;
+END_IF
 ]]></ST>
       </Implementation>
     </Action>
@@ -220,11 +239,17 @@ IF (nState >= cStateCheckStart) AND (nState <= cStateHoldLastPoint) AND NOT GVL_
             END_FOR
         ELSE
             GVL_motion.udiErrorId := 1007;
-            IF xAbort THEN GVL_motion.nFaultSource := nAbortReason;
-            ELSE GVL_motion.nFaultSource := 9;
+            IF xAbort THEN
+                GVL_motion.nFaultSource := nAbortReason;
+            ELSE
+                GVL_motion.nFaultSource := 9;
             END_IF
         END_IF
-        IF nState = cStateCheckStart THEN nState := cStateFault; ELSE nState := cStateDecelerate; END_IF
+        IF nState = cStateCheckStart THEN
+            nState := cStateFault;
+        ELSE
+            nState := cStateDecelerate;
+        END_IF
     END_IF
 END_IF
 
@@ -234,7 +259,11 @@ IF xStopCommand AND NOT GVL_motion.xError THEN
     GVL_motion.xDataReady := FALSE;
     GVL_motion.xDone := FALSE;
     IF (nState = cStateIdle) OR (nState = cStateAssemble) OR (nState = cStateCheckStart) THEN
-        nCount := 0; nReceived := 0; nLoaded := 0; udiSequence := 0; nState := cStateIdle;
+        nCount := 0;
+        nReceived := 0;
+        nLoaded := 0;
+        udiSequence := 0;
+        nState := cStateIdle;
         GVL_motion.xStopped := xAllStopped AND xAllDisabled AND xMovesIdle;
     ELSIF (nState = cStateMoveToFirstPoint) OR (nState = cStateEnableSetpoint) OR (nState = cStateRun) THEN
         nStopCycles := 0;
@@ -266,23 +295,23 @@ cStateIdle: // 空闲：先接收所有独立段，再统一拼表；拼接完�
         GVL_motion.xDataReady := FALSE;
         GVL_motion.xDone := FALSE;
     ELSIF xUploadRequest AND NOT GVL_motion.xError THEN
-        // 只登记写完的独立段，此处不复制任何位置点。
-        // 连续偏移及固定段长共同避免漏段、重复段和错段；先检查范围再做 UDINT 减法。
-        IF (GVL_motion.nPointCount < 4) OR (GVL_motion.nPointCount > cMaxPoints)
-            OR (GVL_motion.nSampleTimeUs <> 2000) OR (GVL_motion.udiUploadSequence = 0)
-            OR (GVL_motion.udiUploadSequence = GVL_motion.udiAcceptedSequence)
-            OR (GVL_motion.nUploadCount = 0) OR (GVL_motion.nUploadCount > cUploadPoints)
-            OR (GVL_motion.nUploadOffset <> nReceived) THEN
-            GVL_motion.udiErrorId := 1001;
-            GVL_motion.nFaultSource := 17;
-        ELSIF nReceived > GVL_motion.nPointCount THEN
-            GVL_motion.udiErrorId := 1001;
-            GVL_motion.nFaultSource := 17;
-        ELSIF GVL_motion.nUploadCount <> MIN(cUploadPoints, GVL_motion.nPointCount - nReceived) THEN
-            GVL_motion.udiErrorId := 1001;
-            GVL_motion.nFaultSource := 17;
-        ELSIF (nReceived <> 0) AND ((GVL_motion.nPointCount <> nCount)
-            OR (GVL_motion.udiUploadSequence <> udiSequence)) THEN
+        // 首段确定总点数和序号，后续段必须与首段一致。
+        xUploadHeaderValid := (GVL_motion.nPointCount >= 4) AND (GVL_motion.nPointCount <= cMaxPoints)
+            AND (GVL_motion.nSampleTimeUs = 2000) AND (GVL_motion.udiUploadSequence <> 0)
+            AND (GVL_motion.udiUploadSequence <> GVL_motion.udiAcceptedSequence);
+        IF nReceived <> 0 THEN
+            xUploadHeaderValid := xUploadHeaderValid AND (GVL_motion.nPointCount = nCount)
+                AND (GVL_motion.udiUploadSequence = udiSequence);
+        END_IF
+
+        // UDINT 先判范围再相减。只接受连续整段或最后一个短段，收齐后不接受空段。
+        xSegmentValid := FALSE;
+        IF xUploadHeaderValid AND (nReceived < GVL_motion.nPointCount)
+            AND (GVL_motion.nUploadCount > 0) AND (GVL_motion.nUploadCount <= cUploadPoints) THEN
+            xSegmentValid := (GVL_motion.nUploadOffset = nReceived)
+                AND (GVL_motion.nUploadCount = MIN(cUploadPoints, GVL_motion.nPointCount - nReceived));
+        END_IF
+        IF NOT xSegmentValid THEN
             GVL_motion.udiErrorId := 1001;
             GVL_motion.nFaultSource := 17;
         ELSE
@@ -320,14 +349,16 @@ cStateIdle: // 空闲：先接收所有独立段，再统一拼表；拼接完�
         GVL_motion.nCurrentPoint := 0;
         // 点位数值由上位机预检；上传完整只代表表已收齐，不代表轴已到首点。
         // 禁止重放已消费序号，避免旧启动命令重复执行轨迹。
-        IF NOT GVL_motion.xDataReady OR (GVL_motion.nUploadStation <> GVL_control.nOwner) OR (nLoaded <> nCount) OR (nCount < 4)
-            OR (udiSequence = GVL_motion.udiAcceptedSequence)
-            OR (GVL_motion.nPointCount <> nCount) OR (GVL_motion.nSampleTimeUs <> 2000)
-            OR (GVL_motion.udiUploadSequence <> udiSequence) THEN
+        xTableReady := GVL_motion.xDataReady AND (GVL_motion.nUploadStation = GVL_control.nOwner)
+            AND (nLoaded = nCount) AND (nCount >= 4) AND (udiSequence <> GVL_motion.udiAcceptedSequence)
+            AND (GVL_motion.nPointCount = nCount) AND (GVL_motion.nSampleTimeUs = 2000)
+            AND (GVL_motion.udiUploadSequence = udiSequence);
+        xStartBlocked := NOT xAxesReady OR NOT xAllDisabled OR NOT xMovesIdle
+            OR xAbort OR GVL_motion.xStop OR xAxisFault OR tmHeartbeat.Q;
+        IF NOT xTableReady THEN
             GVL_motion.udiErrorId := 1001;
             GVL_motion.nFaultSource := 17;
-        ELSIF NOT xAxesReady OR NOT xAllDisabled OR NOT xMovesIdle
-            OR xAbort OR GVL_motion.xStop OR xAxisFault OR tmHeartbeat.Q THEN
+        ELSIF xStartBlocked THEN
             GVL_motion.udiErrorId := 1004;
             GVL_motion.nFaultSource := 16;
         ELSE
@@ -356,16 +387,16 @@ cStateAssemble: // 全部段下发后才进入这里，按段号拼入四轴连�
         // 同时限制本拍工作量、剩余总点数和当前段剩余量，短末段也不会越界或串轴。
         nCopyCount := MIN(cCopyPointsPerScan, MIN(nCount - nLoaded, cUploadPoints - nSegmentPoint));
         nCopyBytes := nCopyCount * SIZEOF(aPosition[1, 0]);
-        xValid := TRUE;
+        xCopySucceeded := TRUE;
         FOR i := 1 TO 4 DO
             // 每轴只做一次有界内存复制；源/目标独立，地址每扫描现取，不缓存指针。
             IF MEMCPY(destAddr := ADR(aPosition[i, nLoaded]),
-                srcAddr := ADR(GVL_motion.aUpload[nSegment, i, nSegmentPoint]), 
-				n := nCopyBytes) <> nCopyBytes THEN
-                xValid := FALSE;
+                srcAddr := ADR(GVL_motion.aUpload[nSegment, i, nSegmentPoint]),
+                n := nCopyBytes) <> nCopyBytes THEN
+                xCopySucceeded := FALSE;
             END_IF
         END_FOR
-        IF NOT xValid THEN
+        IF NOT xCopySucceeded THEN
             GVL_motion.xError := TRUE;
             GVL_motion.udiErrorId := 1012;
             GVL_motion.nFaultSource := 18;
@@ -373,7 +404,10 @@ cStateAssemble: // 全部段下发后才进入这里，按段号拼入四轴连�
         ELSE
             // 四轴本批全部复制成功才推进；最后一批完成后才发布整表就绪。
             nLoaded := nLoaded + nCopyCount;
-            IF nLoaded = nCount THEN GVL_motion.xDataReady := TRUE; nState := cStateIdle; END_IF
+            IF nLoaded = nCount THEN
+                GVL_motion.xDataReady := TRUE;
+                nState := cStateIdle;
+            END_IF
         END_IF
     END_IF
 
@@ -389,10 +423,10 @@ CASE nState OF
 cStateCheckStart: // 单扫描检查配置与轴就绪；整表数值已由上位机在发送前预检。
     // PLC 不再遍历点位表；保留锁存配置检查，供首点定位、运行及停车使用。
     FOR i := 1 TO 4 DO
-        xValid := F_AxisConfigValid(aConfig[i])
+        xAxisConfigValid := F_AxisConfigValid(aConfig[i])
             AND (aConfig[i].lrStartTolerance > 0) AND (aConfig[i].lrStartTolerance < 1.0E6)
             AND (aConfig[i].lrInitVelocity > 0) AND (aConfig[i].lrInitVelocity <= aConfig[i].lrMaxVelocity);
-        IF NOT xValid THEN
+        IF NOT xAxisConfigValid THEN
             GVL_motion.udiErrorId := 1002;
             GVL_motion.nFaultAxis := INT_TO_UINT(i);
             GVL_motion.nFaultSource := 15;
@@ -429,15 +463,18 @@ cStateMoveToFirstPoint: // 参考旧工程 move_init：四轴各自定位到首�
         GVL_motion.nFaultSource := 19;
         nState := cStateDecelerate;
     ELSIF xAllInitDone AND xAxesReady THEN
-        xValid := TRUE;
+        xAtFirstPoint := TRUE;
         FOR i := 1 TO 4 DO
             IF NOT ((ABS(Axes[i].NcToPlc.ActPos - aPosition[i, 0]) <= aConfig[i].lrStartTolerance)
                 AND (ABS(Axes[i].NcToPlc.SetPos - aPosition[i, 0]) <= aConfig[i].lrStartTolerance)) THEN
-                IF xValid THEN GVL_motion.nFaultAxis := INT_TO_UINT(i); END_IF
-                xValid := FALSE;
+                // 只报告第一个偏差超限的轴。
+                GVL_motion.nFaultAxis := INT_TO_UINT(i);
+                xAtFirstPoint := FALSE;
+                EXIT;
             END_IF
         END_FOR
-        IF xValid THEN nState := cStateEnableSetpoint;
+        IF xAtFirstPoint THEN
+            nState := cStateEnableSetpoint;
         ELSE
             GVL_motion.xError := TRUE;
             GVL_motion.udiErrorId := 1004;
@@ -454,26 +491,33 @@ cStateEnableSetpoint: // 四轴激活过程中持续送静止首点，共同确�
         GVL_motion.udiErrorId := 1008;
         GVL_motion.nFaultSource := 20;
         nState := cStateDecelerate;
-    ELSIF xAllEnabled THEN nState := cStateRun;
+    ELSIF xAllEnabled THEN
+        nState := cStateRun;
     END_IF
 
 cStateRun: // 位置取点方式与参考工程相同，四轴共用 nSendPoint。
     // 四轴都读取同一个 nSendPoint，每扫描只在四轴循环后推进一次点号。
     // 共享点号保证设定值在同一扫描更新，实际跟随误差由各轴 NC/驱动器反馈决定。
     // 相邻位置点转换为速度/加速度，上位机无需额外下发这两个数组。
+    xLastPoint := nSendPoint = nCount - 1;
     nPrevious := nSendPoint;
-    IF nSendPoint > 0 THEN nPrevious := nSendPoint - 1; END_IF
+    IF nSendPoint > 0 THEN
+        nPrevious := nSendPoint - 1;
+    END_IF
     nNext := MIN(nSendPoint + 1, nCount - 1);
     FOR i := 1 TO 4 DO
         aSet[i] := F_TrajectoryPoint(lrPrevious := aPosition[i, nPrevious],
             lrCurrent := aPosition[i, nSendPoint], lrNext := aPosition[i, nNext],
-            xEndpoint := (nSendPoint = 0) OR (nSendPoint = nCount - 1));
+            xEndpoint := (nSendPoint = 0) OR xLastPoint);
     END_FOR
     // 反馈的是本扫描准备送出的点号；递增 nSendPoint 只影响下一次状态 30。
     // 本扫描末尾的 Feed 仍发送已经保存在 aSet 中的当前点。
     GVL_motion.nCurrentPoint := nSendPoint;
-    IF nSendPoint = nCount - 1 THEN nHoldCycles := 0; nState := cStateHoldLastPoint;
-    ELSE nSendPoint := nSendPoint + 1;
+    IF xLastPoint THEN
+        nHoldCycles := 0;
+        nState := cStateHoldLastPoint;
+    ELSE
+        nSendPoint := nSendPoint + 1;
     END_IF
 
 END_CASE
@@ -488,44 +532,61 @@ CASE nState OF
 cStateHoldLastPoint: // 末点静止给定保持两个周期，随后关闭外部给定，不强制跳回零位。
     // 正常末点和减速终点都到这里；设定速度已经为 0。
     // 静止点多保持两拍，给 NC 消费最后给定留出时间，再发关闭命令。
-    FOR i := 1 TO 4 DO aSet[i].lrAcceleration := 0; END_FOR
+    FOR i := 1 TO 4 DO
+        aSet[i].lrAcceleration := 0;
+    END_FOR
     nHoldCycles := nHoldCycles + 1;
-    IF nHoldCycles >= 2 THEN nState := cStateDisableSetpoint; END_IF
+    IF nHoldCycles >= 2 THEN
+        nState := cStateDisableSetpoint;
+    END_IF
 
 cStateDecelerate: // 外部轨迹按最后的设定速度减速；首点定位由下方 MC_Stop 停车。
     // 至少经过一次 Stop 调用再退出，覆盖定位请求刚被取消但实际轴仍在运动的情况。
-    IF nStopCycles < 2 THEN nStopCycles := nStopCycles + 1; END_IF
-    xValid := TRUE;
+    IF nStopCycles < 2 THEN
+        nStopCycles := nStopCycles + 1;
+    END_IF
+    xAllSetVelocitiesZero := TRUE;
     FOR i := 1 TO 4 DO
         // 正速度逐步降到 0，负速度逐步升到 0，MAX/MIN 防止跨零反向。
         // 各轴停车减速度独立，停车时刻/距离可能不同，不维持四轴路径比例。
         IF aSet[i].lrVelocity > 0 THEN
             lrNewVelocity := MAX(0, aSet[i].lrVelocity - aConfig[i].lrStopDeceleration * cDt);
-        ELSE lrNewVelocity := MIN(0, aSet[i].lrVelocity + aConfig[i].lrStopDeceleration * cDt);
+        ELSE
+            lrNewVelocity := MIN(0, aSet[i].lrVelocity + aConfig[i].lrStopDeceleration * cDt);
         END_IF
         // 位置用梯形积分：pNew=pOld+(vOld+vNew)/2*dt；加速度=(vNew-vOld)/dt。
         // 从最后给定连续减速，不跳到轨迹末点；本实现未加入 jerk 平滑。
         aSet[i].lrPosition := aSet[i].lrPosition + (aSet[i].lrVelocity + lrNewVelocity) * 0.5 * cDt;
         aSet[i].lrAcceleration := (lrNewVelocity - aSet[i].lrVelocity) / cDt;
         aSet[i].lrVelocity := lrNewVelocity;
-        xValid := xValid AND (lrNewVelocity = 0);
+        xAllSetVelocitiesZero := xAllSetVelocitiesZero AND (lrNewVelocity = 0);
     END_FOR
     // 外部给定未退出时 NC 的 Moving 可能仍有效；先结束设定减速，再退出并等待实际静止。
-    IF xValid AND xMovesIdle AND (nStopCycles >= 2) THEN nHoldCycles := 0; nState := cStateHoldLastPoint; END_IF
+    IF xAllSetVelocitiesZero AND xMovesIdle AND (nStopCycles >= 2) THEN
+        nHoldCycles := 0;
+        nState := cStateHoldLastPoint;
+    END_IF
 
 cStateDisableSetpoint: // 等待异步 Enable 结束后再 Disable，防止迟到的 Enable 再次打开轴。
     // xAllDisabled 同时检查 NC 标志和 MC.Busy；关闭失败时保持此状态占用。
     // 复位沿可使下方 Disable 暂时撤请求，下一拍重新产生上升沿进行重试。
-    IF xAllDisabled THEN nState := cStateWaitForStandstill; END_IF
+    IF xAllDisabled THEN
+        nState := cStateWaitForStandstill;
+    END_IF
 
 // 状态 70：关闭命令完成后，再等实际轴静止及定位命令释放。
 // 正常结束才置 xDone；发生过联停/故障则转 90，避免误报正常完成。
 // 状态 90 没有 CASE 动作，保留故障，等待上方符合条件的复位沿。
 cStateWaitForStandstill:
     IF xAllStopped AND xAllDisabled AND xMovesIdle THEN
-        IF GVL_motion.xError THEN nState := cStateFault;
-        ELSIF xNormalStop THEN GVL_motion.xStopped := TRUE; nState := cStateIdle;
-        ELSE GVL_motion.xDone := TRUE; nState := cStateIdle;
+        IF GVL_motion.xError THEN
+            nState := cStateFault;
+        ELSIF xNormalStop THEN
+            GVL_motion.xStopped := TRUE;
+            nState := cStateIdle;
+        ELSE
+            GVL_motion.xDone := TRUE;
+            nState := cStateIdle;
         END_IF
     END_IF
 
@@ -541,6 +602,9 @@ END_CASE
 // 状态 20 等开启、30 取点、40 保持、50 减速、60 等关闭，都需要持续更新给定。
 // 状态 15 用内部 MoveAbsolute 定位，不执行外部轨迹运动。
 // 关闭请求发出后仍送静止点，直到 NC 确认外部给定已关闭。
+xMoveToFirstPoint := nState = cStateMoveToFirstPoint;
+xEnableSetpoint := nState = cStateEnableSetpoint;
+xDisableSetpoint := (nState = cStateDisableSetpoint) AND NOT xEnablePending AND NOT xResetRequest;
 xFeed := (nState >= cStateEnableSetpoint) AND (nState <= cStateDisableSetpoint);
 udiBlockError := 0;
 nBlockAxis := 0;
@@ -548,7 +612,7 @@ nBlockSource := 0;
 FOR i := 1 TO 4 DO
     // A. 首点定位：每轴实例保存自己的 Busy/Done/Error，每扫描都要继续调用。
     // Execute 下降沿不等于立即停止，取消时由下面 MC_Stop 完成停车。
-    aMoveInit[i](Axis := Axes[i], Execute := nState = cStateMoveToFirstPoint,
+    aMoveInit[i](Axis := Axes[i], Execute := xMoveToFirstPoint,
         Position := aPosition[i, 0], Velocity := aConfig[i].lrInitVelocity,
         Acceleration := aConfig[i].lrMaxAcceleration, Deceleration := aConfig[i].lrStopDeceleration);
     // B. 尚未开启外部给定的轴使用 MC_Stop；已开启的轴由状态 50 生成减速给定。
@@ -570,36 +634,41 @@ FOR i := 1 TO 4 DO
     // PositionType=ABSOLUTE；Position 传末点用于目标位置监控，不是让轴立即跑到末点。
     // 轴每拍具体走到哪里，由 Feed.Position 决定；首点定位已由 A 完成。
     // MAX(nCount,1)-1 保证空闲时 nCount=0 也只访问第 0 点，不发生 UDINT 下溢。
-  			    aEnable[i](Axis := Axes[i], 
-				Execute := nState = cStateEnableSetpoint,
-   		        Position := aPosition[i, MAX(nCount, 1) - 1], 
-				PositionType := POSITIONTYPE_ABSOLUTE);
-    // E. 关闭外部给定：状态 60 请求，先等所有开启请求 Busy 结束。 
-    // xResetRequest 暂时撤销 Execute，下一拍恢复形成新上升沿，供关闭失败后重试。
-    // 确认关闭后还需经过状态 70，才把轴交回基础手动控制。
-    aDisable[i](Axis := Axes[i], 
-				Execute := (nState = cStateDisableSetpoint) AND NOT xEnablePending AND NOT xResetRequest);
-				
+    aEnable[i](Axis := Axes[i], Execute := xEnableSetpoint,
+        Position := aPosition[i, MAX(nCount, 1) - 1], PositionType := POSITIONTYPE_ABSOLUTE);
+    // E. 等开启请求全部结束后才关闭。复位时撤销一拍，允许下一拍重试关闭。
+    aDisable[i](Axis := Axes[i], Execute := xDisableSetpoint);
+
     // 四轴仍执行同一阶段；只登记最先出错的轴，循环结束后统一改变状态。
     IF nBlockAxis = 0 THEN
         IF aMoveInit[i].Error AND (nState = cStateMoveToFirstPoint) THEN
-            udiBlockError := aMoveInit[i].ErrorID; nBlockAxis := INT_TO_UINT(i); nBlockSource := 10;
+            udiBlockError := aMoveInit[i].ErrorID;
+            nBlockAxis := INT_TO_UINT(i);
+            nBlockSource := 10;
         ELSIF aEnable[i].Error AND (nState = cStateEnableSetpoint) THEN
-            udiBlockError := aEnable[i].ErrorID; nBlockAxis := INT_TO_UINT(i); nBlockSource := 11;
+            udiBlockError := aEnable[i].ErrorID;
+            nBlockAxis := INT_TO_UINT(i);
+            nBlockSource := 11;
         END_IF
     END_IF
     // 清理错误单独保存；此前已有故障时不能覆盖原始错误号和来源。
     IF ((aStopInit[i].Error AND (nState = cStateDecelerate)) OR (aDisable[i].Error AND (nState = cStateDisableSetpoint)))
         AND (GVL_motion.udiCleanupErrorId = 0) THEN
-        IF nState = cStateDecelerate THEN GVL_motion.udiCleanupErrorId := aStopInit[i].ErrorID;
-        ELSE GVL_motion.udiCleanupErrorId := aDisable[i].ErrorID;
+        IF nState = cStateDecelerate THEN
+            GVL_motion.udiCleanupErrorId := aStopInit[i].ErrorID;
+        ELSE
+            GVL_motion.udiCleanupErrorId := aDisable[i].ErrorID;
         END_IF
-        IF GVL_motion.udiCleanupErrorId = 0 THEN GVL_motion.udiCleanupErrorId := 1009; END_IF
+        IF GVL_motion.udiCleanupErrorId = 0 THEN
+            GVL_motion.udiCleanupErrorId := 1009;
+        END_IF
         IF NOT GVL_motion.xError THEN
             GVL_motion.udiErrorId := GVL_motion.udiCleanupErrorId;
             GVL_motion.nFaultAxis := INT_TO_UINT(i);
-            IF nState = cStateDecelerate THEN GVL_motion.nFaultSource := 12;
-            ELSE GVL_motion.nFaultSource := 13;
+            IF nState = cStateDecelerate THEN
+                GVL_motion.nFaultSource := 12;
+            ELSE
+                GVL_motion.nFaultSource := 13;
             END_IF
             GVL_motion.nFaultState := nState;
             GVL_motion.xError := TRUE;
@@ -609,7 +678,9 @@ END_FOR
 IF nBlockAxis <> 0 THEN
     IF NOT GVL_motion.xError THEN
         GVL_motion.udiErrorId := udiBlockError;
-        IF udiBlockError = 0 THEN GVL_motion.udiErrorId := 1010; END_IF
+        IF udiBlockError = 0 THEN
+            GVL_motion.udiErrorId := 1010;
+        END_IF
         GVL_motion.nFaultAxis := nBlockAxis;
         GVL_motion.nFaultSource := nBlockSource;
         GVL_motion.nFaultState := nState;
@@ -619,7 +690,9 @@ IF nBlockAxis <> 0 THEN
 END_IF
 // 退出超时只报错，不强行清 Busy 或改回空闲，防止仍被占用的轴接受新运动。
 IF tmExit.Q AND ((nState = cStateDisableSetpoint) OR (nState = cStateWaitForStandstill)) THEN
-    IF GVL_motion.udiCleanupErrorId = 0 THEN GVL_motion.udiCleanupErrorId := 1009; END_IF
+    IF GVL_motion.udiCleanupErrorId = 0 THEN
+        GVL_motion.udiCleanupErrorId := 1009;
+    END_IF
     IF NOT GVL_motion.xError THEN
         GVL_motion.udiErrorId := 1009;
         GVL_motion.nFaultSource := 14;

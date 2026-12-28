@@ -34,7 +34,7 @@ class StartCheckFixture:
                                    lrStopDeceleration=100, lrStartTolerance=10,
                                    lrInitVelocity=10) for _ in range(4)]
         self.values = dict(GVL_motion=self.motion, aConfig=self.config, nState=10,
-                           xAxesReady=True, xValid=False, udiSequence=7, nSendPoint=99,
+                           xAxesReady=True, xAxisConfigValid=False, udiSequence=7, nSendPoint=99,
                            cPositionLimit=1.0E12, cToleranceLimit=1.0E6, INT_TO_UINT=int,
                            nCount=2100000, aPosition={(axis, 0): axis * 2.5 for axis in range(1, 5)},
                            aSet=[None] + [NS(lrPosition=-1, lrVelocity=-1, lrAcceleration=-1)
